@@ -3,8 +3,10 @@ import {
   ArrowLeft,
   ArrowUpRight,
   ChevronRight,
+  Flag,
   Play,
   RotateCcw,
+  Shield,
   Shirt,
   ShoppingBag,
   Shuffle,
@@ -30,15 +32,20 @@ import {
   DIFFICULTY_LABELS,
   type Difficulty,
   getStarBootOption,
+  getStarEthnicityOption,
   type KitVariant,
   type MasterLeagueSave,
   type MatchDuration,
   type StadiumStyle,
+  STAR_BEARD_STYLE_LABELS,
   STAR_BOOT_OPTIONS,
+  STAR_ETHNICITY_OPTIONS,
   STAR_HAIR_COLOR_OPTIONS,
   STAR_HAIR_STYLE_OPTIONS,
   STAR_JERSEY_STYLE_LABELS,
   STAR_POSITION_LABELS,
+  type StarBeardStyle,
+  type StarEthnicity,
   type StarJerseyStyle,
   type StarPlayerSave,
   type StarPosition,
@@ -315,6 +322,67 @@ function MatchOptionsRow({
   );
 }
 
+const CLUB_COMPETITIONS = COMPETITIONS.filter((c) => c.id !== 'selecoes');
+
+type NationalConfedFilter = 'ALL' | 'CONMEBOL' | 'UEFA' | 'CAF' | 'CONCACAF_AFC';
+
+function filterNationalTeamsByConfed(teams: TeamKit[], confed: NationalConfedFilter): TeamKit[] {
+  if (confed === 'ALL') return teams;
+  if (confed === 'CONMEBOL') return teams.filter((t) => t.city === 'América do Sul');
+  if (confed === 'UEFA') return teams.filter((t) => t.city === 'Europa');
+  if (confed === 'CAF') return teams.filter((t) => t.city === 'África');
+  return teams.filter(
+    (t) =>
+      t.city === 'América do Norte' ||
+      t.city === 'América Central' ||
+      t.city === 'Ásia' ||
+      t.city === 'Oceania'
+  );
+}
+
+interface CompetitionScopeTabsProps {
+  isNational: boolean;
+  onSelectClubTab: () => void;
+  onSelectNationalTab: () => void;
+}
+
+function CompetitionScopeTabs({
+  isNational,
+  onSelectClubTab,
+  onSelectNationalTab,
+}: CompetitionScopeTabsProps) {
+  return (
+    <div className="shrink-0 grid grid-cols-2 gap-1 p-1 rounded-xl bg-black/28">
+      <button
+        type="button"
+        onClick={onSelectClubTab}
+        aria-pressed={!isNational}
+        className={`min-h-[36px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+          !isNational
+            ? 'bg-white text-[#1a0f3d]'
+            : 'text-indigo-200/80 hover:text-white hover:bg-white/[0.08]'
+        }`}
+      >
+        <Shield className="w-3.5 h-3.5 shrink-0" />
+        <span>Clubes</span>
+      </button>
+      <button
+        type="button"
+        onClick={onSelectNationalTab}
+        aria-pressed={isNational}
+        className={`min-h-[36px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+          isNational
+            ? 'bg-[#f2cb38] text-[#1a0f3d]'
+            : 'text-indigo-200/80 hover:text-white hover:bg-white/[0.08]'
+        }`}
+      >
+        <Flag className="w-3.5 h-3.5 shrink-0" />
+        <span>Seleções (50)</span>
+      </button>
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /*                               QUICK MATCH HUB                              */
 /* -------------------------------------------------------------------------- */
@@ -372,7 +440,16 @@ export function QuickMatchHub({
   onStartMatch,
   onBack,
 }: QuickMatchHubProps) {
-  const teams = useMemo(() => getTeamsForCompetition(competitionId), [competitionId]);
+  const allCompTeams = useMemo(() => getTeamsForCompetition(competitionId), [competitionId]);
+  const isNational = competitionId === 'selecoes';
+  const [confedFilter, setConfedFilter] = useState<NationalConfedFilter>('ALL');
+  const [lastClubComp, setLastClubComp] = useState<CompetitionId>(() =>
+    competitionId === 'selecoes' ? 'brasileiro' : competitionId
+  );
+  const teams = useMemo(
+    () => (isNational ? filterNationalTeamsByConfed(allCompTeams, confedFilter) : allCompTeams),
+    [allCompTeams, confedFilter, isNational]
+  );
   const homeTeam = getTeamById(homeTeamId);
   const awayTeam = getTeamById(awayTeamId);
   const homePreview = applyKitVariant(homeTeam, homeKitVariant);
@@ -380,9 +457,14 @@ export function QuickMatchHub({
   const [pickingSide, setPickingSide] = useState<'HOME' | 'AWAY'>('HOME');
 
   const shuffleAway = () => {
-    const candidates = teams.filter((t) => t.id !== homeTeamId);
+    const candidates = allCompTeams.filter((t) => t.id !== homeTeamId);
     const picked = candidates[Math.floor(Math.random() * candidates.length)];
     if (picked) onChangeAwayTeam(picked.id);
+  };
+
+  const handleSelectClubComp = (nextId: CompetitionId) => {
+    setLastClubComp(nextId);
+    onChangeCompetition(nextId);
   };
 
   return (
@@ -393,7 +475,9 @@ export function QuickMatchHub({
         <>
           <span>11×11</span>
           <span aria-hidden="true" className="text-indigo-300/40">·</span>
-          <span>{teams.length} clubes</span>
+          <span>
+            {allCompTeams.length} {isNational ? 'seleções' : 'clubes'}
+          </span>
         </>
       }
       footerSummary={
@@ -417,10 +501,10 @@ export function QuickMatchHub({
         />
       }
     >
-      {/* Left: Confronto & Seleção de Clubes */}
+      {/* Left: Confronto & Seleção de Clubes / Seleções */}
       <section className={`${PANEL_CLASS} md:col-span-6 gap-3`}>
         <PanelHeading
-          title="Seleção de clubes"
+          title={isNational ? 'Seleções nacionais' : 'Seleção de clubes'}
           aside={
             <button
               type="button"
@@ -480,21 +564,62 @@ export function QuickMatchHub({
           </button>
         </div>
 
-        {/* League selector */}
-        <label className="block shrink-0">
-          <span className="sr-only">Selecionar liga ou competição</span>
-          <select
-            value={competitionId}
-            onChange={(e) => onChangeCompetition(e.target.value as CompetitionId)}
-            className={SELECT_CLASS}
-          >
-            {COMPETITIONS.map((c) => (
-              <option key={c.id} value={c.id} className="bg-[#190f3d]">
-                {c.name} ({getTeamsForCompetition(c.id).length} clubes)
+        {/* Dedicated Clubes / Seleções tab switcher */}
+        <CompetitionScopeTabs
+          isNational={isNational}
+          onSelectClubTab={() => {
+            if (isNational) onChangeCompetition(lastClubComp);
+          }}
+          onSelectNationalTab={() => {
+            if (!isNational) {
+              setLastClubComp(competitionId);
+              onChangeCompetition('selecoes');
+            }
+          }}
+        />
+
+        {/* League selector (Clubes) or Confederation selector (Seleções) */}
+        {isNational ? (
+          <label className="block shrink-0">
+            <span className="sr-only">Filtrar seleções por continente</span>
+            <select
+              value={confedFilter}
+              onChange={(e) => setConfedFilter(e.target.value as NationalConfedFilter)}
+              className={SELECT_CLASS}
+            >
+              <option value="ALL" className="bg-[#190f3d]">
+                Todas as Seleções ({allCompTeams.length} seleções)
               </option>
-            ))}
-          </select>
-        </label>
+              <option value="CONMEBOL" className="bg-[#190f3d]">
+                América do Sul — CONMEBOL
+              </option>
+              <option value="UEFA" className="bg-[#190f3d]">
+                Europa — UEFA
+              </option>
+              <option value="CAF" className="bg-[#190f3d]">
+                África — CAF
+              </option>
+              <option value="CONCACAF_AFC" className="bg-[#190f3d]">
+                Am. Norte, Ásia e Oceania
+              </option>
+            </select>
+          </label>
+        ) : (
+          <label className="block shrink-0">
+            <span className="sr-only">Selecionar liga ou competição</span>
+            <select
+              value={competitionId}
+              onChange={(e) => handleSelectClubComp(e.target.value as CompetitionId)}
+              className={SELECT_CLASS}
+            >
+              {CLUB_COMPETITIONS.map((c) => (
+                <option key={c.id} value={c.id} className="bg-[#190f3d]">
+                  {c.name} ({getTeamsForCompetition(c.id).length} clubes)
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <ClubGrid
           teams={teams}
@@ -607,7 +732,16 @@ export function CupHub({
   onStartCup,
   onBack,
 }: CupHubProps) {
-  const teams = useMemo(() => getTeamsForCompetition(competitionId), [competitionId]);
+  const allCompTeams = useMemo(() => getTeamsForCompetition(competitionId), [competitionId]);
+  const isNational = competitionId === 'selecoes';
+  const [confedFilter, setConfedFilter] = useState<NationalConfedFilter>('ALL');
+  const [lastClubComp, setLastClubComp] = useState<CompetitionId>(() =>
+    competitionId === 'selecoes' ? 'brasileiro' : competitionId
+  );
+  const teams = useMemo(
+    () => (isNational ? filterNationalTeamsByConfed(allCompTeams, confedFilter) : allCompTeams),
+    [allCompTeams, confedFilter, isNational]
+  );
   const comp = getCompetitionById(competitionId);
   const myTeam = getTeamById(homeTeamId);
 
@@ -640,24 +774,68 @@ export function CupHub({
         />
       }
     >
-      {/* Left: Competição, Caminho da Taça & Clubes */}
+      {/* Left: Competição, Caminho da Taça & Clubes / Seleções */}
       <section className={`${PANEL_CLASS} md:col-span-6 gap-3`}>
-        <PanelHeading title="Escolha seu clube" />
+        <PanelHeading title={isNational ? 'Escolha sua seleção' : 'Escolha seu clube'} />
 
-        <label className="block shrink-0">
-          <span className="sr-only">Selecionar competição</span>
-          <select
-            value={competitionId}
-            onChange={(e) => onChangeCompetition(e.target.value as CompetitionId)}
-            className={SELECT_CLASS}
-          >
-            {COMPETITIONS.map((c) => (
-              <option key={c.id} value={c.id} className="bg-[#190f3d]">
-                {c.name} ({getTeamsForCompetition(c.id).length} clubes)
+        <CompetitionScopeTabs
+          isNational={isNational}
+          onSelectClubTab={() => {
+            if (isNational) onChangeCompetition(lastClubComp);
+          }}
+          onSelectNationalTab={() => {
+            if (!isNational) {
+              setLastClubComp(competitionId);
+              onChangeCompetition('selecoes');
+            }
+          }}
+        />
+
+        {isNational ? (
+          <label className="block shrink-0">
+            <span className="sr-only">Filtrar seleções por continente</span>
+            <select
+              value={confedFilter}
+              onChange={(e) => setConfedFilter(e.target.value as NationalConfedFilter)}
+              className={SELECT_CLASS}
+            >
+              <option value="ALL" className="bg-[#190f3d]">
+                Todas as Seleções ({allCompTeams.length} seleções)
               </option>
-            ))}
-          </select>
-        </label>
+              <option value="CONMEBOL" className="bg-[#190f3d]">
+                América do Sul — CONMEBOL
+              </option>
+              <option value="UEFA" className="bg-[#190f3d]">
+                Europa — UEFA
+              </option>
+              <option value="CAF" className="bg-[#190f3d]">
+                África — CAF
+              </option>
+              <option value="CONCACAF_AFC" className="bg-[#190f3d]">
+                Am. Norte, Ásia e Oceania
+              </option>
+            </select>
+          </label>
+        ) : (
+          <label className="block shrink-0">
+            <span className="sr-only">Selecionar competição</span>
+            <select
+              value={competitionId}
+              onChange={(e) => {
+                const nextId = e.target.value as CompetitionId;
+                setLastClubComp(nextId);
+                onChangeCompetition(nextId);
+              }}
+              className={SELECT_CLASS}
+            >
+              {CLUB_COMPETITIONS.map((c) => (
+                <option key={c.id} value={c.id} className="bg-[#190f3d]">
+                  {c.name} ({getTeamsForCompetition(c.id).length} clubes)
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {/* Clean unboxed bracket flow */}
         <div className="shrink-0 flex items-center justify-between gap-2 rounded-xl bg-black/22 px-3 py-2.5">
@@ -1091,12 +1269,19 @@ export function StarCareerHub({
   onBack,
 }: StarCareerHubProps) {
   const [rightTab, setRightTab] = useState<'APPEARANCE' | 'CAREER'>('APPEARANCE');
+  const isNational = star.leagueId === 'selecoes';
+  const [lastClubLeague, setLastClubLeague] = useState<CompetitionId>(() =>
+    star.leagueId === 'selecoes' ? 'brasileiro' : star.leagueId
+  );
   const leagueTeams = getTeamsForCompetition(star.leagueId);
   const myTeam = getTeamById(star.teamId);
   const kitVariant: KitVariant = star.kitVariant ?? 'HOME';
   const previewKit = useMemo(() => applyKitVariant(myTeam, kitVariant), [myTeam, kitVariant]);
+  const ethnicityOpt = getStarEthnicityOption(star.ethnicity);
+  const skinColor = star.skinColor ?? ethnicityOpt.skinColor;
   const hairStyle = star.hairStyle ?? 0;
   const hairColor = star.hairColor ?? STAR_HAIR_COLOR_OPTIONS[0].hex;
+  const beardStyle: StarBeardStyle = star.beardStyle ?? 'NONE';
   const jerseyStyle: StarJerseyStyle = star.jerseyStyle ?? 'SHORT';
   const activeBoot = getStarBootOption(star.bootColor);
   const activeHairLabel =
@@ -1207,32 +1392,66 @@ export function StarCareerHub({
           </label>
 
           <label className="block min-w-0">
-            <span className="block text-xs font-medium text-indigo-200/80 mb-1">Liga</span>
-            <select
-              value={star.leagueId}
-              onChange={(e) => {
-                const nextLeague = e.target.value as CompetitionId;
-                const teams = getTeamsForCompetition(nextLeague);
-                onUpdateStar({
-                  ...star,
-                  leagueId: nextLeague,
-                  teamId: teams[0]?.id ?? star.teamId,
-                });
-              }}
-              className={SELECT_CLASS}
-            >
-              {COMPETITIONS.map((c) => (
-                <option key={c.id} value={c.id} className="bg-[#190f3d]">
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <span className="block text-xs font-medium text-indigo-200/80 mb-1">
+              {isNational ? 'Categoria' : 'Liga'}
+            </span>
+            {isNational ? (
+              <div className="min-h-[40px] rounded-xl bg-black/30 border border-[#f2cb38]/35 px-3 text-xs font-semibold text-[#f2cb38] flex items-center">
+                Seleções (50)
+              </div>
+            ) : (
+              <select
+                value={star.leagueId}
+                onChange={(e) => {
+                  const nextLeague = e.target.value as CompetitionId;
+                  setLastClubLeague(nextLeague);
+                  const teams = getTeamsForCompetition(nextLeague);
+                  onUpdateStar({
+                    ...star,
+                    leagueId: nextLeague,
+                    teamId: teams[0]?.id ?? star.teamId,
+                  });
+                }}
+                className={SELECT_CLASS}
+              >
+                {CLUB_COMPETITIONS.map((c) => (
+                  <option key={c.id} value={c.id} className="bg-[#190f3d]">
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </label>
         </div>
 
+        <CompetitionScopeTabs
+          isNational={isNational}
+          onSelectClubTab={() => {
+            if (isNational) {
+              const teams = getTeamsForCompetition(lastClubLeague);
+              onUpdateStar({
+                ...star,
+                leagueId: lastClubLeague,
+                teamId: teams[0]?.id ?? star.teamId,
+              });
+            }
+          }}
+          onSelectNationalTab={() => {
+            if (!isNational) {
+              setLastClubLeague(star.leagueId);
+              const teams = getTeamsForCompetition('selecoes');
+              onUpdateStar({
+                ...star,
+                leagueId: 'selecoes',
+                teamId: teams[0]?.id ?? star.teamId,
+              });
+            }
+          }}
+        />
+
         <div className="border-t border-white/10 pt-3 flex-1 min-h-0 flex flex-col">
           <PanelHeading
-            title="Clube atual"
+            title={isNational ? 'Seleção atual' : 'Clube atual'}
             aside={<span className="text-xs text-[#f2cb38] font-medium">{myTeam.name}</span>}
           />
           <ClubGrid
@@ -1284,19 +1503,59 @@ export function StarCareerHub({
               kit={previewKit}
               name={star.name}
               number={star.number}
+              skinColor={skinColor}
               hairStyle={hairStyle}
               hairColor={hairColor}
+              beardStyle={beardStyle}
               jerseyStyle={jerseyStyle}
               bootColor={activeBoot.color}
             />
 
-            {/* Cabelo */}
+            {/* Etnia */}
             <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="text-xs font-medium text-indigo-200/80">Etnia</span>
+                <span className="text-xs font-semibold text-[#f2cb38]">{ethnicityOpt.label}</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {STAR_ETHNICITY_OPTIONS.map((eth) => {
+                  const active = ethnicityOpt.id === eth.id;
+                  return (
+                    <button
+                      key={eth.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateStar({
+                          ...star,
+                          ethnicity: eth.id as StarEthnicity,
+                          skinColor: eth.skinColor,
+                        })
+                      }
+                      aria-pressed={active}
+                      className={`min-h-[38px] rounded-lg px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+                        active
+                          ? 'bg-[#f2cb38] text-[#1a0f3d]'
+                          : 'bg-black/25 text-indigo-100/85 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className="w-4 h-4 rounded-full border border-black/30 shrink-0"
+                        style={{ backgroundColor: eth.skinColor }}
+                      />
+                      <span className="truncate">{eth.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Cabelo */}
+            <div className="border-t border-white/10 pt-3">
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <span className="text-xs font-medium text-indigo-200/80">Cabelo</span>
                 <span className="text-xs font-semibold text-[#f2cb38]">{activeHairLabel}</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {STAR_HAIR_STYLE_OPTIONS.map((style) => {
                   const active = hairStyle === style.id;
                   return (
@@ -1350,6 +1609,38 @@ export function StarCareerHub({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Barba */}
+            <div className="border-t border-white/10 pt-3">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="text-xs font-medium text-indigo-200/80">Barba</span>
+                <span className="text-xs font-semibold text-[#f2cb38]">
+                  {STAR_BEARD_STYLE_LABELS[beardStyle]}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                {(['NONE', 'STUBBLE', 'GOATEE', 'SHORT_BEARD', 'FULL_BEARD'] as StarBeardStyle[]).map(
+                  (style) => {
+                    const active = beardStyle === style;
+                    return (
+                      <button
+                        key={style}
+                        type="button"
+                        onClick={() => onUpdateStar({ ...star, beardStyle: style })}
+                        aria-pressed={active}
+                        className={`min-h-[36px] rounded-lg px-2 py-1 text-[11px] font-semibold truncate cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+                          active
+                            ? 'bg-[#f2cb38] text-[#1a0f3d]'
+                            : 'bg-black/25 text-indigo-100/85 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {STAR_BEARD_STYLE_LABELS[style]}
+                      </button>
+                    );
+                  }
+                )}
               </div>
             </div>
 

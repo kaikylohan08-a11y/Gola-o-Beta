@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import { heightCanvasToNormalTexture } from './textures3d';
 import type { CelebrationMotion } from './celebrations';
-import type { SkillMoveKind, StarJerseyStyle, TeamKit } from './types';
+import type { SkillMoveKind, StarBeardStyle, StarJerseyStyle, TeamKit } from './types';
 
 export interface PlayerAppearanceOverrides {
   hairStyle?: number;
   hairColor?: string | number;
+  hairFade?: 'LOW' | 'MID' | 'HIGH' | 'BALD';
+  beardStyle?: StarBeardStyle;
+  beardColor?: string | number;
+  skinColor?: string | number;
+  eyeColor?: string | number;
   jerseyStyle?: StarJerseyStyle;
   bootColor?: string | number;
   bootSoleColor?: string | number;
@@ -40,7 +45,7 @@ export interface PlayerRig3D {
     diveDir: number;
     diveHeight?: number;
     kickSwing: number;
-    kickKind?: 'SHOT' | 'PASS' | 'GK_KICK' | 'GK_PUNT' | 'VOLLEY' | 'HEADER';
+    kickKind?: 'SHOT' | 'PASS' | 'GK_KICK' | 'GK_PUNT' | 'VOLLEY' | 'HEADER' | 'CHIP';
     kickFoot?: -1 | 1;
     isDribbling?: boolean;
     isSprinting?: boolean;
@@ -55,8 +60,15 @@ export interface PlayerRig3D {
     skillDir?: -1 | 1;
     skillKind?: SkillMoveKind;
     tackleProgress?: number;
+    standTackleProgress?: number;
+    gkParryFactor?: number;
     diveProgress?: number;
     jumpY?: number;
+    landFactor?: number;
+    isShielding?: boolean;
+    shieldSide?: -1 | 1;
+    turnRate?: number;
+    fatigueFactor?: number;
     isJockeying?: boolean;
     throwInSwing?: number;
     lateralSpeed?: number;
@@ -129,7 +141,7 @@ export interface PitchStaffRig3D {
   dispose: () => void;
 }
 
-const SKIN_TONES = [0xf0c29e, 0xd89d72, 0xb57548, 0x734224, 0xe8ba96, 0x8d5534];
+const SKIN_TONES = [0xf0c4a0, 0xe8c68e, 0xb8784c, 0x6b3c20, 0xecc09c, 0x9c613a];
 const HAIR_COLORS = [
   0x121114, // Jet black
   0x261a14, // Deep espresso
@@ -179,6 +191,8 @@ let sharedHeadGeo: THREE.BufferGeometry | null = null;
 
 let sharedLeftHandGeo: THREE.BufferGeometry | null = null;
 let sharedRightHandGeo: THREE.BufferGeometry | null = null;
+let sharedLeftPointHandGeo: THREE.BufferGeometry | null = null;
+let sharedRightPointHandGeo: THREE.BufferGeometry | null = null;
 let sharedLeftGloveGeo: THREE.BufferGeometry | null = null;
 let sharedRightGloveGeo: THREE.BufferGeometry | null = null;
 
@@ -189,7 +203,105 @@ let sharedMouthShadowGeo: THREE.BufferGeometry | null = null;
 let sharedEyebrowLeftGeo: THREE.BufferGeometry | null = null;
 let sharedEyebrowRightGeo: THREE.BufferGeometry | null = null;
 
-const sharedHairGeoCache = new Map<number, { hairGeo: THREE.BufferGeometry; bandGeo?: THREE.BufferGeometry }>();
+const sharedHairGeoCache = new Map<number, { hairGeo: THREE.BufferGeometry | null; bandGeo?: THREE.BufferGeometry }>();
+const sharedBeardGeoCache = new Map<StarBeardStyle, THREE.BufferGeometry | null>();
+
+function normalizeStarKey(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+const STAR_LIKENESS_REGISTRY: Record<string, PlayerAppearanceOverrides> = {
+  // ---- BRASIL ----
+  neymar: { skinColor: '#b8784c', hairStyle: 3, hairColor: '#261a14', hairFade: 'HIGH', beardStyle: 'FULL_BEARD', beardColor: '#1b1411', eyeColor: '#4b5d3b', bootColor: '#f59e0b' },
+  neymarjr: { skinColor: '#b8784c', hairStyle: 3, hairColor: '#261a14', hairFade: 'HIGH', beardStyle: 'FULL_BEARD', beardColor: '#1b1411', eyeColor: '#4b5d3b', bootColor: '#f59e0b' },
+  vinijr: { skinColor: '#6b3c20', hairStyle: 7, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114', bootColor: '#f8fafc' },
+  rodrygo: { skinColor: '#b8784c', hairStyle: 2, hairColor: '#121114', hairFade: 'MID', beardStyle: 'STUBBLE', beardColor: '#121114' },
+  raphinha: { skinColor: '#b57448', hairStyle: 2, hairColor: '#181414', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114' },
+  paqueta: { skinColor: '#bc7d50', hairStyle: 4, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'STUBBLE', beardColor: '#1b1411' },
+  brunog: { skinColor: '#c48658', hairStyle: 1, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'SHORT_BEARD', beardColor: '#261a14' },
+  alisson: { skinColor: '#f0c4a0', hairStyle: 6, hairColor: '#4b2f1f', hairFade: 'LOW', beardStyle: 'FULL_BEARD', beardColor: '#3b2416', eyeColor: '#2d4f6e' },
+  marquinhos: { skinColor: '#bc7d50', hairStyle: 0, hairColor: '#121114', hairFade: 'MID', beardStyle: 'STUBBLE', beardColor: '#121114' },
+  gabriel: { skinColor: '#7a4526', hairStyle: 9, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'SHORT_BEARD', beardColor: '#121114' },
+  militao: { skinColor: '#6b3c20', hairStyle: 2, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114' },
+  danilo: { skinColor: '#b57548', hairStyle: 9, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'SHORT_BEARD', beardColor: '#121114' },
+  arana: { skinColor: '#b8784c', hairStyle: 0, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114' },
+  endrick: { skinColor: '#7a4526', hairStyle: 2, hairColor: '#121114', hairFade: 'MID', beardStyle: 'NONE' },
+  casemiro: { skinColor: '#b8784c', hairStyle: 9, hairColor: '#121114', hairFade: 'LOW', beardStyle: 'NONE' },
+  ederson: { skinColor: '#be8054', hairStyle: 0, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'SHORT_BEARD', beardColor: '#121114' },
+  martinelli: { skinColor: '#ecc09c', hairStyle: 4, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'NONE' },
+
+  // ---- PORTUGAL ----
+  cronaldo: { skinColor: '#b8784c', hairStyle: 4, hairColor: '#1b1411', hairFade: 'HIGH', beardStyle: 'NONE', eyeColor: '#261810', jerseyStyle: 'LONG', bootColor: '#f8fafc' },
+  ronaldo: { skinColor: '#b8784c', hairStyle: 4, hairColor: '#1b1411', hairFade: 'HIGH', beardStyle: 'NONE', eyeColor: '#261810', jerseyStyle: 'LONG', bootColor: '#f8fafc' },
+  brunof: { skinColor: '#f0c4a0', hairStyle: 0, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'SHORT_BEARD', beardColor: '#261a14' },
+  bsilva: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#4b2f1f', hairFade: 'LOW', beardStyle: 'SHORT_BEARD', beardColor: '#3b2416' },
+  bernardo: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#4b2f1f', hairFade: 'LOW', beardStyle: 'SHORT_BEARD', beardColor: '#3b2416' },
+  rleao: { skinColor: '#6b3c20', hairStyle: 7, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114' },
+  vitinha: { skinColor: '#f0c4a0', hairStyle: 6, hairColor: '#261a14', hairFade: 'LOW', beardStyle: 'STUBBLE', beardColor: '#261a14' },
+  rdias: { skinColor: '#ecc09c', hairStyle: 1, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'SHORT_BEARD', beardColor: '#261a14' },
+  dias: { skinColor: '#ecc09c', hairStyle: 1, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'SHORT_BEARD', beardColor: '#261a14' },
+  cancelo: { skinColor: '#b8784c', hairStyle: 0, hairColor: '#121114', hairFade: 'MID', beardStyle: 'GOATEE', beardColor: '#121114' },
+  nmendes: { skinColor: '#7a4526', hairStyle: 2, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'NONE' },
+  ginacio: { skinColor: '#f0c4a0', hairStyle: 10, hairColor: '#4b2f1f', hairFade: 'MID', beardStyle: 'NONE' },
+  gramos: { skinColor: '#f0c4a0', hairStyle: 4, hairColor: '#4b2f1f', hairFade: 'MID', beardStyle: 'STUBBLE' },
+  dcosta: { skinColor: '#ecc09c', hairStyle: 0, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'SHORT_BEARD', beardColor: '#261a14' },
+  jfelix: { skinColor: '#f0c4a0', hairStyle: 10, hairColor: '#4b2f1f', hairFade: 'LOW', beardStyle: 'NONE' },
+
+  // ---- ARGENTINA ----
+  messi: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#261a14', hairFade: 'LOW', beardStyle: 'SHORT_BEARD', beardColor: '#2b1a12', eyeColor: '#3b2618', bootColor: '#f59e0b' },
+  lmessi: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#261a14', hairFade: 'LOW', beardStyle: 'SHORT_BEARD', beardColor: '#2b1a12', eyeColor: '#3b2618', bootColor: '#f59e0b' },
+  lautaro: { skinColor: '#c48658', hairStyle: 0, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'STUBBLE', beardColor: '#121114' },
+  jalvarez: { skinColor: '#f0c4a0', hairStyle: 4, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'NONE' },
+  alvarez: { skinColor: '#f0c4a0', hairStyle: 4, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'NONE' },
+  dimaria: { skinColor: '#e8bc96', hairStyle: 6, hairColor: '#261a14', hairFade: 'LOW', beardStyle: 'STUBBLE', beardColor: '#261a14' },
+  depaul: { skinColor: '#c88b5d', hairStyle: 8, hairColor: '#4b2f1f', hairFade: 'LOW', beardStyle: 'SHORT_BEARD', beardColor: '#261a14' },
+  macallister: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#7d3a20', hairFade: 'LOW', beardStyle: 'SHORT_BEARD', beardColor: '#7d3a20', eyeColor: '#2d4f6e' },
+  macall: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#7d3a20', hairFade: 'LOW', beardStyle: 'SHORT_BEARD', beardColor: '#7d3a20', eyeColor: '#2d4f6e' },
+  enzof: { skinColor: '#c88b5d', hairStyle: 0, hairColor: '#121114', hairFade: 'MID', beardStyle: 'STUBBLE', beardColor: '#121114' },
+  romero: { skinColor: '#ecc09c', hairStyle: 1, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'STUBBLE', beardColor: '#261a14' },
+  otamendi: { skinColor: '#be8054', hairStyle: 0, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'FULL_BEARD', beardColor: '#181414' },
+  molina: { skinColor: '#ecc09c', hairStyle: 0, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'NONE' },
+  tagliafico: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#261a14', hairFade: 'LOW', beardStyle: 'STUBBLE' },
+  emartinez: { skinColor: '#e8bc96', hairStyle: 3, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'SHORT_BEARD', beardColor: '#121114' },
+
+  // ---- ESTRELAS MUNDIAIS ----
+  mbappe: { skinColor: '#7a4526', hairStyle: 9, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114', bootColor: '#06b6d4' },
+  haaland: { skinColor: '#f0c4a0', hairStyle: 5, hairColor: '#b98d44', hairFade: 'LOW', beardStyle: 'NONE', eyeColor: '#2d4f6e' },
+  bellingham: { skinColor: '#b8784c', hairStyle: 2, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'STUBBLE' },
+  belling: { skinColor: '#b8784c', hairStyle: 2, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'STUBBLE' },
+  yamal: { skinColor: '#b8784c', hairStyle: 10, hairColor: '#121114', hairFade: 'MID', beardStyle: 'NONE' },
+  kane: { skinColor: '#f0c4a0', hairStyle: 4, hairColor: '#6e4b30', hairFade: 'LOW', beardStyle: 'STUBBLE', beardColor: '#5d3e24', eyeColor: '#2d4f6e' },
+  salah: { skinColor: '#b8784c', hairStyle: 2, hairColor: '#121114', hairFade: 'LOW', beardStyle: 'FULL_BEARD', beardColor: '#121114' },
+  debruyne: { skinColor: '#f0c4a0', hairStyle: 4, hairColor: '#b98d44', hairFade: 'LOW', beardStyle: 'NONE', eyeColor: '#2d4f6e' },
+  modric: { skinColor: '#f0c4a0', hairStyle: 8, hairColor: '#6e4b30', hairFade: 'LOW', beardStyle: 'NONE', eyeColor: '#2d4f6e' },
+  griezmann: { skinColor: '#f0c4a0', hairStyle: 8, hairColor: '#6e4b30', hairFade: 'LOW', beardStyle: 'STUBBLE', jerseyStyle: 'LONG' },
+  griezm: { skinColor: '#f0c4a0', hairStyle: 8, hairColor: '#6e4b30', hairFade: 'LOW', beardStyle: 'STUBBLE', jerseyStyle: 'LONG' },
+  valverde: { skinColor: '#ecc09c', hairStyle: 1, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'STUBBLE' },
+  lewandowski: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#261a14', hairFade: 'LOW', beardStyle: 'STUBBLE' },
+  lewandow: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#261a14', hairFade: 'LOW', beardStyle: 'STUBBLE' },
+  kounde: { skinColor: '#6b3c20', hairStyle: 7, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114' },
+  vandijk: { skinColor: '#b8784c', hairStyle: 5, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'SHORT_BEARD', beardColor: '#121114' },
+  sonhm: { skinColor: '#e8c68e', hairStyle: 1, hairColor: '#121114', hairFade: 'LOW', beardStyle: 'NONE' },
+  lukaku: { skinColor: '#6b3c20', hairStyle: 11, hairColor: '#121114', hairFade: 'BALD', beardStyle: 'FULL_BEARD', beardColor: '#121114' },
+  maignan: { skinColor: '#6b3c20', hairStyle: 11, hairColor: '#121114', hairFade: 'BALD', beardStyle: 'SHORT_BEARD', beardColor: '#121114' },
+  osimhen: { skinColor: '#6b3c20', hairStyle: 2, hairColor: '#dfd3a5', hairFade: 'HIGH', beardStyle: 'GOATEE', beardColor: '#121114' },
+  musiala: { skinColor: '#b8784c', hairStyle: 0, hairColor: '#121114', hairFade: 'MID', beardStyle: 'NONE' },
+  courtois: { skinColor: '#f0c4a0', hairStyle: 1, hairColor: '#4b2f1f', hairFade: 'LOW', beardStyle: 'STUBBLE' },
+  pedri: { skinColor: '#f0c4a0', hairStyle: 10, hairColor: '#261a14', hairFade: 'MID', beardStyle: 'NONE' },
+  palmer: { skinColor: '#f0c4a0', hairStyle: 10, hairColor: '#4b2f1f', hairFade: 'MID', beardStyle: 'NONE' },
+  saka: { skinColor: '#6b3c20', hairStyle: 2, hairColor: '#121114', hairFade: 'HIGH', beardStyle: 'STUBBLE' },
+  foden: { skinColor: '#f0c4a0', hairStyle: 9, hairColor: '#4b2f1f', hairFade: 'HIGH', beardStyle: 'NONE' },
+  odegaard: { skinColor: '#f0c4a0', hairStyle: 6, hairColor: '#b98d44', hairFade: 'LOW', beardStyle: 'STUBBLE', beardColor: '#8d6b34' },
+};
+
+function resolveStarLikeness(playerName: string): PlayerAppearanceOverrides | undefined {
+  const key = normalizeStarKey(playerName);
+  return STAR_LIKENESS_REGISTRY[key];
+}
 
 /**
  * Deterministic PRNG for clean repeatable procedural textures (pores, stubble, hair strands).
@@ -466,10 +578,12 @@ function headYToCanvasY(y: number, h: number): number {
  */
 function getFaceDetailTexture(
   hairColor: number,
-  beardMode: 'CLEAN' | 'STUBBLE' | 'BOXED' | 'GOATEE' | 'MUSTACHE',
-  hairFadeLevel: 'LOW' | 'MID' | 'HIGH'
+  beardMode: 'CLEAN' | 'STUBBLE' | 'BOXED' | 'GOATEE' | 'MUSTACHE' | 'SHORT_BEARD' | 'FULL_BEARD',
+  hairFadeLevel: 'LOW' | 'MID' | 'HIGH' | 'BALD',
+  beardColorOverride?: number
 ): THREE.CanvasTexture {
-  const key = `v3_${hairColor.toString(16)}_${beardMode}_${hairFadeLevel}`;
+  const beardColHex = beardColorOverride ?? hairColor;
+  const key = `v4_${hairColor.toString(16)}_${beardColHex.toString(16)}_${beardMode}_${hairFadeLevel}`;
   const existing = sharedFaceTexCache.get(key);
   if (existing) return existing;
 
@@ -489,6 +603,11 @@ function getFaceDetailTexture(
   const hr = Math.round(hCol.r * 255);
   const hg = Math.round(hCol.g * 255);
   const hb = Math.round(hCol.b * 255);
+
+  const bCol = new THREE.Color(beardColHex);
+  const br = Math.round(bCol.r * 255);
+  const bg = Math.round(bCol.g * 255);
+  const bb = Math.round(bCol.b * 255);
 
   const fy = (headY: number) => headYToCanvasY(headY, h);
 
@@ -510,69 +629,71 @@ function getFaceDetailTexture(
     ctx.fillRect(px, py, r, r);
   }
 
-  // 3. Seamless barber scalp fade painted around sides/back/crown — NEVER touches front face!
-  // Front face occupies u in [0, 0.145] and [0.855, 1.0] (i.e. x in [0..74] and [438..512]).
-  // Sides/back occupy x in [80..432].
-  const fadeBotHeadY = hairFadeLevel === 'LOW' ? -0.025 : hairFadeLevel === 'MID' ? 0.005 : 0.03;
-  const fadeTopPx = fy(0.095);
-  const fadeBotPx = fy(fadeBotHeadY);
-  const backGrad = ctx.createLinearGradient(0, fadeTopPx, 0, fadeBotPx);
-  backGrad.addColorStop(0, `rgba(${hr},${hg},${hb},0.92)`);
-  backGrad.addColorStop(0.45, `rgba(${hr},${hg},${hb},0.68)`);
-  backGrad.addColorStop(0.78, `rgba(${hr},${hg},${hb},0.22)`);
-  backGrad.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+  // 3. Seamless barber scalp fade painted around sides/back/crown — skipped when BALD!
+  if (hairFadeLevel !== 'BALD') {
+    const fadeBotHeadY = hairFadeLevel === 'LOW' ? -0.025 : hairFadeLevel === 'MID' ? 0.005 : 0.03;
+    const fadeTopPx = fy(0.095);
+    const fadeBotPx = fy(fadeBotHeadY);
+    const backGrad = ctx.createLinearGradient(0, fadeTopPx, 0, fadeBotPx);
+    backGrad.addColorStop(0, `rgba(${hr},${hg},${hb},0.92)`);
+    backGrad.addColorStop(0.45, `rgba(${hr},${hg},${hb},0.68)`);
+    backGrad.addColorStop(0.78, `rgba(${hr},${hg},${hb},0.22)`);
+    backGrad.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
 
-  // Paint crown completely from top down to hairline height on sides/back
-  ctx.fillStyle = `rgba(${hr},${hg},${hb},0.92)`;
-  ctx.fillRect(0, 0, w, fy(0.088));
+    // Paint crown completely from top down to hairline height on sides/back
+    ctx.fillStyle = `rgba(${hr},${hg},${hb},0.92)`;
+    ctx.fillRect(0, 0, w, fy(0.088));
 
-  // Taper cleanly across sides & back with smooth horizontal feather toward temples (x~78..108 & 404..434)
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(74, fy(0.088));
-  ctx.quadraticCurveTo(96, fy(0.035), 116, fy(fadeBotHeadY));
-  ctx.lineTo(396, fy(fadeBotHeadY));
-  ctx.quadraticCurveTo(416, fy(0.035), 438, fy(0.088));
-  ctx.closePath();
-  ctx.fillStyle = backGrad;
-  ctx.fill();
-  ctx.restore();
+    // Taper cleanly across sides & back with smooth horizontal feather toward temples (x~78..108 & 404..434)
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(74, fy(0.088));
+    ctx.quadraticCurveTo(96, fy(0.035), 116, fy(fadeBotHeadY));
+    ctx.lineTo(396, fy(fadeBotHeadY));
+    ctx.quadraticCurveTo(416, fy(0.035), 438, fy(0.088));
+    ctx.closePath();
+    ctx.fillStyle = backGrad;
+    ctx.fill();
+    ctx.restore();
 
-  // Soft feathered stipple dots along the side/nape fade transition
-  ctx.fillStyle = `rgba(${hr},${hg},${hb},0.22)`;
-  for (let i = 0; i < 650; i++) {
-    const sx = 86 + rand() * 340;
-    const t = rand();
-    const sy = fadeTopPx + t * (fadeBotPx - fadeTopPx);
-    if (rand() < (1 - t) * 0.9) {
-      ctx.fillRect(sx, sy, 1.5, 2.2);
+    // Soft feathered stipple dots along the side/nape fade transition
+    ctx.fillStyle = `rgba(${hr},${hg},${hb},0.22)`;
+    for (let i = 0; i < 650; i++) {
+      const sx = 86 + rand() * 340;
+      const t = rand();
+      const sy = fadeTopPx + t * (fadeBotPx - fadeTopPx);
+      if (rand() < (1 - t) * 0.9) {
+        ctx.fillRect(sx, sy, 1.5, 2.2);
+      }
     }
   }
 
   // 4. Paint front face anatomy symmetrically across u=0 (x=0) and u=1 (x=w)
   const paintFront = (fx: number) => {
-    // Soft feathered front hairline transitioning down from crown onto forehead (y=0.09..0.068)
-    const hlGrad = ctx.createLinearGradient(0, fy(0.094), 0, fy(0.066));
-    hlGrad.addColorStop(0, `rgba(${hr},${hg},${hb},0.88)`);
-    hlGrad.addColorStop(0.45, `rgba(${hr},${hg},${hb},0.35)`);
-    hlGrad.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
-    ctx.fillStyle = hlGrad;
-    ctx.beginPath();
-    ctx.moveTo(fx - 84, fy(0.096));
-    ctx.lineTo(fx + 84, fy(0.096));
-    ctx.lineTo(fx + 88, fy(0.064));
-    ctx.quadraticCurveTo(fx, fy(0.072), fx - 88, fy(0.064));
-    ctx.closePath();
-    ctx.fill();
+    if (hairFadeLevel !== 'BALD') {
+      // Soft feathered front hairline transitioning down from crown onto forehead (y=0.09..0.068)
+      const hlGrad = ctx.createLinearGradient(0, fy(0.094), 0, fy(0.066));
+      hlGrad.addColorStop(0, `rgba(${hr},${hg},${hb},0.88)`);
+      hlGrad.addColorStop(0.45, `rgba(${hr},${hg},${hb},0.35)`);
+      hlGrad.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+      ctx.fillStyle = hlGrad;
+      ctx.beginPath();
+      ctx.moveTo(fx - 84, fy(0.096));
+      ctx.lineTo(fx + 84, fy(0.096));
+      ctx.lineTo(fx + 88, fy(0.064));
+      ctx.quadraticCurveTo(fx, fy(0.072), fx - 88, fy(0.064));
+      ctx.closePath();
+      ctx.fill();
 
-    // Soft sideburn taper hugging ears cleanly
-    for (const side of [-1, 1]) {
-      const sbx = fx + side * 86;
-      const gSide = ctx.createRadialGradient(sbx, fy(0.02), 4, sbx, fy(0.02), 28);
-      gSide.addColorStop(0, `rgba(${hr},${hg},${hb},0.34)`);
-      gSide.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
-      ctx.fillStyle = gSide;
-      ctx.fillRect(sbx - 28, fy(0.06), 56, 90);
+      // Soft sideburn taper hugging ears cleanly
+      for (const side of [-1, 1]) {
+        const sbx = fx + side * 86;
+        const gSide = ctx.createRadialGradient(sbx, fy(0.02), 4, sbx, fy(0.02), 28);
+        gSide.addColorStop(0, `rgba(${hr},${hg},${hb},0.34)`);
+        gSide.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+        ctx.fillStyle = gSide;
+        ctx.fillRect(sbx - 28, fy(0.06), 56, 90);
+      }
     }
 
     // Gentle forehead highlight
@@ -628,8 +749,11 @@ function getFaceDetailTexture(
       ctx.quadraticCurveTo(fx + side * 26, fy(-0.036), fx + side * 24, fy(-0.058));
       ctx.stroke();
 
-      // Feathered painted eyebrow base matching 3D brow arch above eye
-      ctx.strokeStyle = `rgba(${hr},${hg},${hb},0.55)`;
+      // Feathered painted eyebrow base aligned with 3D brow tint (avoids blond halo under dark brows)
+      const browR = beardColorOverride !== undefined && beardMode !== 'CLEAN' ? br : hr;
+      const browG = beardColorOverride !== undefined && beardMode !== 'CLEAN' ? bg : hg;
+      const browB = beardColorOverride !== undefined && beardMode !== 'CLEAN' ? bb : hb;
+      ctx.strokeStyle = `rgba(${browR},${browG},${browB},0.55)`;
       ctx.lineWidth = 6;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -651,40 +775,52 @@ function getFaceDetailTexture(
     ctx.fillStyle = gUnderNose;
     ctx.fillRect(fx - 14, fy(-0.024) - 12, 28, 24);
 
-    // Painted realistic subtle beard stubble / boxed short beard (NO white cutout ring around lips!)
+    // Painted realistic subtle beard stubble / boxed short beard / full beard using beardColor (br,bg,bb)
     if (beardMode !== 'CLEAN') {
       const alpha =
-        beardMode === 'STUBBLE' ? 0.26 : beardMode === 'BOXED' ? 0.44 : 0.36;
+        beardMode === 'STUBBLE'
+          ? 0.27
+          : beardMode === 'FULL_BEARD'
+            ? 0.62
+            : beardMode === 'BOXED' || beardMode === 'SHORT_BEARD'
+              ? 0.50
+              : 0.40;
 
-      if (beardMode === 'STUBBLE' || beardMode === 'BOXED') {
+      if (
+        beardMode === 'STUBBLE' ||
+        beardMode === 'BOXED' ||
+        beardMode === 'SHORT_BEARD' ||
+        beardMode === 'FULL_BEARD'
+      ) {
         // Upper lip mustache shadow (ends cleanly above upper lip line at y=-0.044)
-        const gMu = ctx.createRadialGradient(fx, fy(-0.036), 4, fx, fy(-0.036), 24);
-        gMu.addColorStop(0, `rgba(${hr},${hg},${hb},${alpha * 0.9})`);
-        gMu.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+        const gMu = ctx.createRadialGradient(fx, fy(-0.036), 4, fx, fy(-0.036), 25);
+        gMu.addColorStop(0, `rgba(${br},${bg},${bb},${alpha * 0.92})`);
+        gMu.addColorStop(1, `rgba(${br},${bg},${bb},0)`);
         ctx.fillStyle = gMu;
-        ctx.fillRect(fx - 26, fy(-0.028), 52, fy(-0.046) - fy(-0.028));
+        ctx.fillRect(fx - 28, fy(-0.028), 56, fy(-0.046) - fy(-0.028));
 
-        // Lower chin & jawline beard wrapping smoothly around jaw, leaving lip area naturally open!
-        const gJawBeard = ctx.createRadialGradient(fx, fy(-0.092), 14, fx, fy(-0.088), 86);
-        gJawBeard.addColorStop(0, `rgba(${hr},${hg},${hb},${alpha * 0.95})`);
-        gJawBeard.addColorStop(0.65, `rgba(${hr},${hg},${hb},${alpha * 0.65})`);
-        gJawBeard.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+        // Lower chin & jawline beard wrapping smoothly back toward sideburns, leaving lip area open
+        const jawSpread = beardMode === 'FULL_BEARD' || beardMode === 'SHORT_BEARD' ? 104 : 86;
+        const gJawBeard = ctx.createRadialGradient(fx, fy(-0.092), 14, fx, fy(-0.088), jawSpread + 4);
+        gJawBeard.addColorStop(0, `rgba(${br},${bg},${bb},${Math.min(0.82, alpha * 0.98)})`);
+        gJawBeard.addColorStop(0.68, `rgba(${br},${bg},${bb},${alpha * 0.68})`);
+        gJawBeard.addColorStop(1, `rgba(${br},${bg},${bb},0)`);
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(fx - 86, fy(-0.015));
-        ctx.quadraticCurveTo(fx - 56, fy(-0.056), fx - 24, fy(-0.062));
-        ctx.quadraticCurveTo(fx, fy(-0.066), fx + 24, fy(-0.062));
-        ctx.quadraticCurveTo(fx + 56, fy(-0.056), fx + 86, fy(-0.015));
-        ctx.lineTo(fx + 90, fy(-0.072));
-        ctx.quadraticCurveTo(fx + 66, fy(-0.118), fx, fy(-0.118));
-        ctx.quadraticCurveTo(fx - 66, fy(-0.118), fx - 90, fy(-0.072));
+        ctx.moveTo(fx - jawSpread, fy(-0.006));
+        ctx.quadraticCurveTo(fx - 56, fy(-0.054), fx - 24, fy(-0.061));
+        ctx.quadraticCurveTo(fx, fy(-0.065), fx + 24, fy(-0.061));
+        ctx.quadraticCurveTo(fx + 56, fy(-0.054), fx + jawSpread, fy(-0.006));
+        ctx.lineTo(fx + jawSpread + 4, fy(-0.072));
+        ctx.quadraticCurveTo(fx + 72, fy(-0.118), fx, fy(-0.118));
+        ctx.quadraticCurveTo(fx - 72, fy(-0.118), fx - jawSpread - 4, fy(-0.072));
         ctx.closePath();
         ctx.fillStyle = gJawBeard;
         ctx.fill();
 
         // Fine beard follicle stipples
-        ctx.strokeStyle = `rgba(${hr},${hg},${hb},${alpha * 0.85})`;
-        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = `rgba(${br},${bg},${bb},${alpha * 0.85})`;
+        ctx.lineWidth = 1.05;
         for (let i = 0; i < 320; i++) {
           const sx = fx + (rand() - 0.5) * 144;
           const sy = fy(-0.058) + rand() * (fy(-0.116) - fy(-0.058));
@@ -698,20 +834,20 @@ function getFaceDetailTexture(
         ctx.restore();
       } else if (beardMode === 'GOATEE') {
         const gCh = ctx.createRadialGradient(fx, fy(-0.088), 4, fx, fy(-0.088), 28);
-        gCh.addColorStop(0, `rgba(${hr},${hg},${hb},0.48)`);
-        gCh.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+        gCh.addColorStop(0, `rgba(${br},${bg},${bb},0.56)`);
+        gCh.addColorStop(1, `rgba(${br},${bg},${bb},0)`);
         ctx.fillStyle = gCh;
         ctx.fillRect(fx - 30, fy(-0.064), 60, fy(-0.116) - fy(-0.064));
 
         const gMu = ctx.createRadialGradient(fx, fy(-0.036), 3, fx, fy(-0.036), 22);
-        gMu.addColorStop(0, `rgba(${hr},${hg},${hb},0.44)`);
-        gMu.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+        gMu.addColorStop(0, `rgba(${br},${bg},${bb},0.50)`);
+        gMu.addColorStop(1, `rgba(${br},${bg},${bb},0)`);
         ctx.fillStyle = gMu;
         ctx.fillRect(fx - 24, fy(-0.026), 48, 22);
       } else if (beardMode === 'MUSTACHE') {
         const gMu = ctx.createRadialGradient(fx, fy(-0.036), 3, fx, fy(-0.036), 26);
-        gMu.addColorStop(0, `rgba(${hr},${hg},${hb},0.48)`);
-        gMu.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+        gMu.addColorStop(0, `rgba(${br},${bg},${bb},0.52)`);
+        gMu.addColorStop(1, `rgba(${br},${bg},${bb},0)`);
         ctx.fillStyle = gMu;
         ctx.fillRect(fx - 28, fy(-0.026), 56, 22);
       }
@@ -964,10 +1100,10 @@ function getTorsoGeo(): THREE.BufferGeometry {
   if (sharedTorsoGeo) return sharedTorsoGeo;
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.0, -0.305),
-    new THREE.Vector2(0.184, -0.298), // crisp untucked hem overlapping shorts smoothly
-    new THREE.Vector2(0.172, -0.235),
-    new THREE.Vector2(0.162, -0.13),  // lean athletic waist
-    new THREE.Vector2(0.176, -0.02),  // lower ribcage / obliques
+    new THREE.Vector2(0.194, -0.298), // crisp untucked hem clearing shorts pelvis cleanly
+    new THREE.Vector2(0.184, -0.235),
+    new THREE.Vector2(0.168, -0.13),  // lean athletic waist
+    new THREE.Vector2(0.178, -0.02),  // lower ribcage / obliques
     new THREE.Vector2(0.204, 0.085),  // lats flare
     new THREE.Vector2(0.228, 0.175),  // pectoral chest width
     new THREE.Vector2(0.232, 0.225),  // shoulder/clavicle line matching sleeve pivot (±0.228)
@@ -1337,22 +1473,22 @@ function getPelvisGeo(): THREE.BufferGeometry {
   if (sharedPelvisGeo) return sharedPelvisGeo;
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.0, -0.105),
-    new THREE.Vector2(0.184, -0.10),
-    new THREE.Vector2(0.194, -0.01),
-    new THREE.Vector2(0.182, 0.095),
+    new THREE.Vector2(0.182, -0.10),
+    new THREE.Vector2(0.188, -0.01),
+    new THREE.Vector2(0.168, 0.095),
     new THREE.Vector2(0.0, 0.105),
   ];
   const geo = new THREE.LatheGeometry(pts, 32);
-  geo.scale(1.02, 1.0, 0.74);
+  geo.scale(1.02, 1.0, 0.70);
   const pos = geo.getAttribute('position');
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     let z = pos.getZ(i);
-    if (z < -0.02) {
+    if (z < -0.02 && y < 0.03) {
       const gWave = Math.exp(-((Math.abs(x) - 0.082) ** 2) / 0.0044);
-      const yBell = Math.cos((y / 0.11) * Math.PI * 0.5);
-      z -= gWave * yBell * 0.02;
+      const yBell = Math.sin(THREE.MathUtils.clamp((0.03 - y) / 0.13, 0, 1) * Math.PI);
+      z -= gWave * yBell * 0.018;
     }
     pos.setXYZ(i, x, y, z);
   }
@@ -1462,7 +1598,7 @@ function getCleatStudsGeo(): THREE.BufferGeometry {
 /**
  * Clean cohesive relaxed athletic hand (or padded GK glove) — no skeletal claw gaps!
  */
-function buildHandGeo(sideSign: -1 | 1, isGlove: boolean): THREE.BufferGeometry {
+function buildHandGeo(sideSign: -1 | 1, isGlove: boolean, pointingIndex = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const s = isGlove ? 1.18 : 0.96;
   const thick = isGlove ? 1.38 : 1.06;
@@ -1491,18 +1627,32 @@ function buildHandGeo(sideSign: -1 | 1, isGlove: boolean): THREE.BufferGeometry 
     { z: -0.0168 * s, len: 0.031 * s, r: 0.0060 * s, curl: 0.36 },
   ];
 
-  for (const f of fingerSpecs) {
-    const finger = new THREE.CapsuleGeometry(f.r, f.len * 0.78, 4, 8);
+  fingerSpecs.forEach((f, idx) => {
+    const isExtendedIndex = pointingIndex && idx === 0;
+    const isTuckedOther = pointingIndex && idx > 0;
+    const len = isExtendedIndex ? f.len * 1.24 : f.len;
+    const curl = isExtendedIndex ? 0.03 : isTuckedOther ? 1.24 : f.curl;
+    const finger = new THREE.CapsuleGeometry(f.r, len * 0.78, 4, 8);
     finger.scale(thick * 0.94, 1.0, 1.0);
-    finger.rotateZ(sideSign * f.curl);
-    finger.translate(-sideSign * Math.sin(f.curl) * f.len * 0.45, -0.056 * s - f.len * 0.45, f.z);
+    finger.rotateZ(-sideSign * curl);
+    if (isTuckedOther) {
+      finger.translate(-sideSign * 0.013 * s, -0.052 * s, f.z);
+    } else {
+      finger.translate(-sideSign * Math.sin(curl) * len * 0.35, -0.056 * s - len * 0.42, f.z);
+    }
     parts.push(finger);
-  }
+  });
 
-  const thumb = new THREE.CapsuleGeometry(0.0072 * s, 0.026 * s, 4, 8);
-  thumb.rotateX(0.45);
-  thumb.rotateZ(sideSign * 0.25);
-  thumb.translate(-sideSign * 0.009, -0.041 * s, 0.032 * s);
+  const thumb = new THREE.CapsuleGeometry(0.0072 * s, 0.024 * s, 4, 8);
+  if (pointingIndex) {
+    thumb.rotateX(-0.35);
+    thumb.rotateZ(-sideSign * 0.55);
+    thumb.translate(-sideSign * 0.009 * s, -0.036 * s, 0.020 * s);
+  } else {
+    thumb.rotateX(-0.92);
+    thumb.rotateZ(-sideSign * 0.14);
+    thumb.translate(-sideSign * 0.005 * s, -0.029 * s, 0.027 * s);
+  }
   parts.push(thumb);
 
   return mergeSimpleGeos(parts);
@@ -1515,6 +1665,15 @@ function getHandGeo(sideSign: -1 | 1): THREE.BufferGeometry {
   }
   if (!sharedRightHandGeo) sharedRightHandGeo = buildHandGeo(1, false);
   return sharedRightHandGeo;
+}
+
+function getPointingHandGeo(sideSign: -1 | 1): THREE.BufferGeometry {
+  if (sideSign < 0) {
+    if (!sharedLeftPointHandGeo) sharedLeftPointHandGeo = buildHandGeo(-1, false, true);
+    return sharedLeftPointHandGeo;
+  }
+  if (!sharedRightPointHandGeo) sharedRightPointHandGeo = buildHandGeo(1, false, true);
+  return sharedRightPointHandGeo;
 }
 
 function getGkGloveGeo(sideSign: -1 | 1): THREE.BufferGeometry {
@@ -1691,16 +1850,16 @@ function getSculptedNoseGeo(): THREE.BufferGeometry {
 
 function getMouthShadowGeo(): THREE.BufferGeometry {
   if (sharedMouthShadowGeo) return sharedMouthShadowGeo;
-  const line = new THREE.TorusGeometry(0.022, 0.0011, 6, 14, Math.PI * 0.42);
+  const line = new THREE.TorusGeometry(0.020, 0.0009, 6, 14, Math.PI * 0.42);
   line.rotateZ(-Math.PI * 0.71);
-  line.scale(1.0, 0.42, 0.55);
+  line.scale(1.0, 0.40, 0.55);
   const lp = line.getAttribute('position');
   for (let i = 0; i < lp.count; i++) {
     const x = lp.getX(i);
     const z = lp.getZ(i);
-    lp.setZ(i, z - x * x * 8.0);
+    lp.setZ(i, z - x * x * 6.5);
   }
-  line.translate(0, -0.043, 0.0848);
+  line.translate(0, -0.052, 0.0853);
   line.computeVertexNormals();
   sharedMouthShadowGeo = line;
   return line;
@@ -1786,16 +1945,18 @@ function buildConformingHairGeo(
   return cap;
 }
 
+const HAIR_STYLE_COUNT = 12;
+
 /**
- * 10 Seamless Conforming Footballer Hairstyles (zero floating blobs, zero bald gaps!).
- * Style 0 matches the exact short textured taper fade in the reference portrait!
+ * 12 Seamless Conforming Footballer Hairstyles (zero floating blobs, zero bald gaps!).
+ * Styles 0..9 preserve existing saves; 10 = Modern Textured Fringe, 11 = Clean Shaved Bald.
  */
-function getHairStyleGeos(styleIdx: number): { hairGeo: THREE.BufferGeometry; bandGeo?: THREE.BufferGeometry } {
-  const key = styleIdx % 10;
+function getHairStyleGeos(styleIdx: number): { hairGeo: THREE.BufferGeometry | null; bandGeo?: THREE.BufferGeometry } {
+  const key = ((Math.round(styleIdx) % HAIR_STYLE_COUNT) + HAIR_STYLE_COUNT) % HAIR_STYLE_COUNT;
   const cached = sharedHairGeoCache.get(key);
   if (cached) return cached;
 
-  let hairGeo: THREE.BufferGeometry;
+  let hairGeo: THREE.BufferGeometry | null = null;
   let bandGeo: THREE.BufferGeometry | undefined;
 
   // Shared helper: smooth mask from hairline height (returns 0..1 above hairline, sinks inside skull below!)
@@ -1919,13 +2080,26 @@ function getHairStyleGeos(styleIdx: number): { hairGeo: THREE.BufferGeometry; ba
     hb.scale(0.96, 1.0, 1.12);
     hb.translate(0, 0.064, -0.002);
     bandGeo = hb;
-  } else {
+  } else if (key === 9) {
     // 9: Clean Athletic Buzzcut Fade
-    hairGeo = buildConformingHairGeo((v, _theta, y, cosT) => {
+    hairGeo = buildConformingHairGeo((_v, _theta, y, cosT) => {
       const m = hairline(y, cosT, 0.070, 0.032, 0.004);
       if (m <= 0.01) return -0.004;
       return -0.003 + m * 0.006;
     });
+  } else if (key === 10) {
+    // 10: Modern Youth Textured Fringe (Franja Jovem — Yamal / Pedri / G. Inácio)
+    hairGeo = buildConformingHairGeo((v, theta, y, cosT) => {
+      const m = hairline(y, cosT, 0.056, 0.026, 0.004);
+      if (m <= 0.01) return -0.004;
+      const topBoost = THREE.MathUtils.smoothstep(v, 0.68, 0.95);
+      const bangs = Math.max(0, cosT) * THREE.MathUtils.smoothstep(y, 0.052, 0.088) * 0.015;
+      const strands = Math.sin(theta * 17 + v * 10) * 0.0022;
+      return -0.003 + m * (0.007 + topBoost * 0.017 + bangs + strands);
+    });
+  } else {
+    // 11: Clean Shaved Bald (Careca — Maignan / Lukaku)
+    hairGeo = null;
   }
 
   const entry = { hairGeo, bandGeo };
@@ -1933,15 +2107,257 @@ function getHairStyleGeos(styleIdx: number): { hairGeo: THREE.BufferGeometry; ba
   return entry;
 }
 
+// Falling edge helper (returns 1 below `low`, smoothly drops to 0 above `high`; always low < high!)
+const smoothFall = (x: number, low: number, high: number): number =>
+  1 - THREE.MathUtils.smoothstep(x, low, high);
+
+/**
+ * Generates clean conforming 3D facial hair patches directly from sampleHeadPoint(v, theta),
+ * culling inactive quads so zero stray geometry exists around the lips, eyes, or ears.
+ */
+function buildConformingBeardPatch(
+  sampleFn: (y: number, theta: number, absTheta: number) => {
+    mask: number;
+    thick: number;
+    dropY?: number;
+  },
+  opts: {
+    vMin: number;
+    vMax: number;
+    thetaLimit: number;
+    segsV?: number;
+    segsT?: number;
+    capBottomChin?: boolean;
+  }
+): THREE.BufferGeometry {
+  const segsV = opts.segsV ?? 26;
+  const segsT = opts.segsT ?? 40;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const masks: number[] = [];
+  const indices: number[] = [];
+  let sumBottomDrop = 0;
+  let bottomDropCount = 0;
+
+  for (let iv = 0; iv <= segsV; iv++) {
+    const t = iv / segsV;
+    const v = opts.vMin + t * (opts.vMax - opts.vMin);
+    for (let it = 0; it <= segsT; it++) {
+      const u = it / segsT;
+      const theta = -opts.thetaLimit + u * (opts.thetaLimit * 2);
+      const absTheta = Math.abs(theta);
+      const [bx, by, bz] = sampleHeadPoint(v, theta);
+      const { mask, thick, dropY = 0 } = sampleFn(by, theta, absTheta);
+
+      const len = Math.max(0.001, Math.hypot(bx, (by + 0.035) * 0.65, bz));
+      const nx = bx / len;
+      const ny = ((by + 0.035) * 0.35) / len;
+      const nz = bz / len;
+
+      // Inactive rim vertices tuck cleanly 1.1mm inside the skull surface for seamless feathered borders
+      const disp = mask > 0.015 ? thick : -0.0011;
+      positions.push(bx + nx * disp, by + ny * disp + (mask > 0.015 ? dropY : 0), bz + nz * disp);
+      uvs.push(u, t);
+      masks.push(mask);
+
+      if (iv === 0 && mask > 0.2 && absTheta < 0.8) {
+        sumBottomDrop += dropY;
+        bottomDropCount++;
+      }
+    }
+  }
+
+  const row = segsT + 1;
+  for (let iv = 0; iv < segsV; iv++) {
+    for (let it = 0; it < segsT; it++) {
+      const a = iv * row + it;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      if (Math.max(masks[a], masks[b], masks[c], masks[d]) <= 0.015) continue;
+      indices.push(a, b, d);
+      indices.push(a, d, c);
+    }
+  }
+
+  if (opts.capBottomChin) {
+    const avgDrop = bottomDropCount > 0 ? sumBottomDrop / bottomDropCount : 0;
+    const centerIdx = positions.length / 3;
+    positions.push(0, HEAD_MIN_Y + 0.002 + avgDrop, 0.012);
+    uvs.push(0.5, 0);
+    for (let it = 0; it < segsT; it++) {
+      const a = it;
+      const b = it + 1;
+      if (Math.max(masks[a], masks[b]) <= 0.015) continue;
+      // (center, b, a) keeps downward outward normal under the chin
+      indices.push(centerIdx, b, a);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function getBeardGeo(style: StarBeardStyle): THREE.BufferGeometry | null {
+  if (style === 'NONE' || style === 'STUBBLE') return null;
+  const cached = sharedBeardGeoCache.get(style);
+  if (cached !== undefined) return cached;
+
+  let geo: THREE.BufferGeometry | null = null;
+
+  if (style === 'GOATEE') {
+    // 1. Clean Chin Goatee + Soul Patch right below lower lip (y <= -0.059)
+    const chinGeo = buildConformingBeardPatch(
+      (y, theta, absTheta) => {
+        const soulPeak = smoothFall(absTheta, 0.04, 0.11) * 0.005;
+        const topY = -0.064 + soulPeak;
+        const widthMask = smoothFall(absTheta, 0.16, 0.36);
+        const topMask = smoothFall(y, topY - 0.007, topY);
+        const mask = widthMask * topMask;
+        const tex = Math.sin(theta * 24 + y * 90) * 0.0004;
+        return {
+          mask,
+          thick: -0.0008 + mask * (0.0052 + tex),
+          dropY: -mask * 0.0014,
+        };
+      },
+      { vMin: 0.025, vMax: 0.28, thetaLimit: 0.42, segsV: 22, segsT: 28, capBottomChin: true }
+    );
+
+    // 2. Crisp Upper-Lip Mustache cleanly above lips (y in [-0.040, -0.026])
+    const stacheGeo = buildConformingBeardPatch(
+      (y, theta, absTheta) => {
+        const widthMask = smoothFall(absTheta, 0.14, 0.34);
+        const vertMask =
+          THREE.MathUtils.smoothstep(y, -0.041, -0.036) *
+          smoothFall(y, -0.030, -0.025);
+        const philtrum = 1 - 0.14 * Math.exp(-(theta * theta) / 0.0036);
+        const mask = widthMask * vertMask * philtrum;
+        const tex = Math.sin(theta * 28 + y * 100) * 0.0003;
+        return {
+          mask,
+          thick: -0.0008 + mask * (0.0046 + tex),
+        };
+      },
+      { vMin: 0.31, vMax: 0.395, thetaLimit: 0.38, segsV: 14, segsT: 24 }
+    );
+
+    geo = mergeSimpleGeos([chinGeo, stacheGeo]);
+  } else if (style === 'SHORT_BEARD') {
+    // 1. Trimmed Boxed Jaw & Chin Beard tapering cleanly in front of ears (|theta| <= 1.38)
+    const jawGeo = buildConformingBeardPatch(
+      (y, theta, absTheta) => {
+        const soulPeak = smoothFall(absTheta, 0.04, 0.12) * 0.004;
+        const frontLipClear = -0.064 + soulPeak;
+        const jawCheekLine =
+          frontLipClear + THREE.MathUtils.smoothstep(absTheta, 0.26, 1.28) * 0.062;
+        const topMask = smoothFall(y, jawCheekLine - 0.012, jawCheekLine + 0.004);
+        const earSideburnMask = smoothFall(absTheta, 1.24, 1.40);
+        const mask = topMask * earSideburnMask;
+        const chinFull = smoothFall(absTheta, 0.15, 0.72) * smoothFall(y, -0.095, -0.062);
+        const tex = Math.sin(theta * 22 + y * 85) * 0.0005;
+        return {
+          mask,
+          thick: -0.0009 + mask * (0.0056 + chinFull * 0.0020 + tex),
+          dropY: -chinFull * 0.0020,
+        };
+      },
+      { vMin: 0.025, vMax: 0.54, thetaLimit: 1.44, segsV: 26, segsT: 42, capBottomChin: true }
+    );
+
+    // 2. Sculpted Mustache + Side Mouth Connectors (lips |theta| < 0.23 stay 100% open!)
+    const stacheGeo = buildConformingBeardPatch(
+      (y, theta, absTheta) => {
+        const upperStache =
+          smoothFall(absTheta, 0.22, 0.40) *
+          THREE.MathUtils.smoothstep(y, -0.041, -0.036) *
+          smoothFall(y, -0.030, -0.025) *
+          (1 - 0.12 * Math.exp(-(theta * theta) / 0.0036));
+        const cornerLink =
+          THREE.MathUtils.smoothstep(absTheta, 0.23, 0.29) *
+          smoothFall(absTheta, 0.36, 0.43) *
+          THREE.MathUtils.smoothstep(y, -0.072, -0.062) *
+          smoothFall(y, -0.034, -0.027);
+        const mask = Math.max(upperStache, cornerLink);
+        const tex = Math.sin(theta * 26 + y * 95) * 0.0004;
+        return {
+          mask,
+          thick: -0.0008 + mask * (0.0052 + tex),
+        };
+      },
+      { vMin: 0.18, vMax: 0.395, thetaLimit: 0.46, segsV: 18, segsT: 28 }
+    );
+
+    geo = mergeSimpleGeos([jawGeo, stacheGeo]);
+  } else if (style === 'FULL_BEARD') {
+    // 1. Full Dense Beard with fuller lower chin & higher sculpted cheek fade
+    const jawGeo = buildConformingBeardPatch(
+      (y, theta, absTheta) => {
+        const soulPeak = smoothFall(absTheta, 0.05, 0.14) * 0.005;
+        const frontLipClear = -0.063 + soulPeak;
+        const jawCheekLine =
+          frontLipClear + THREE.MathUtils.smoothstep(absTheta, 0.24, 1.30) * 0.082;
+        const topMask = smoothFall(y, jawCheekLine - 0.015, jawCheekLine + 0.005);
+        const earSideburnMask = smoothFall(absTheta, 1.28, 1.44);
+        const mask = topMask * earSideburnMask;
+        const chinFull = smoothFall(absTheta, 0.18, 0.86) * smoothFall(y, -0.105, -0.058);
+        const tex = Math.sin(theta * 18 + y * 70) * 0.0009;
+        return {
+          mask,
+          thick: -0.0010 + mask * (0.0082 + chinFull * 0.0048 + tex),
+          dropY: -chinFull * 0.0060,
+        };
+      },
+      { vMin: 0.025, vMax: 0.60, thetaLimit: 1.48, segsV: 28, segsT: 44, capBottomChin: true }
+    );
+
+    // 2. Full Mustache + Cheek Connectors
+    const stacheGeo = buildConformingBeardPatch(
+      (y, theta, absTheta) => {
+        const upperStache =
+          smoothFall(absTheta, 0.24, 0.43) *
+          THREE.MathUtils.smoothstep(y, -0.042, -0.036) *
+          smoothFall(y, -0.029, -0.024) *
+          (1 - 0.10 * Math.exp(-(theta * theta) / 0.0036));
+        const cornerLink =
+          THREE.MathUtils.smoothstep(absTheta, 0.23, 0.29) *
+          smoothFall(absTheta, 0.38, 0.46) *
+          THREE.MathUtils.smoothstep(y, -0.072, -0.060) *
+          smoothFall(y, -0.033, -0.026);
+        const mask = Math.max(upperStache, cornerLink);
+        const tex = Math.sin(theta * 22 + y * 82) * 0.0006;
+        return {
+          mask,
+          thick: -0.0009 + mask * (0.0068 + tex),
+        };
+      },
+      { vMin: 0.18, vMax: 0.40, thetaLimit: 0.48, segsV: 18, segsT: 28 }
+    );
+
+    geo = mergeSimpleGeos([jawGeo, stacheGeo]);
+  }
+
+  sharedBeardGeoCache.set(style, geo);
+  return geo;
+}
+
 /**
  * High-realism 3D athlete head builder (7.6 heads tall on a 1.84m frame):
  * sculpted masculine skull, height-calibrated painted face/fade/stubble texture,
- * subtle recessed almond eyes (zero torus donuts!), natural nose, tucked ears, and conforming hair.
+ * subtle recessed almond eyes (zero torus donuts!), natural nose, tucked ears, conforming hair & 3D beard.
  */
 function buildDetailedFace(params: {
   skinColor: number;
   hairColor: number;
   hairStyle?: number;
+  hairFade?: 'LOW' | 'MID' | 'HIGH' | 'BALD';
+  beardStyle?: StarBeardStyle;
+  beardColor?: number;
+  eyeColor?: number;
   variantIndex: number;
   skinMat: THREE.MeshStandardMaterial;
   hairMat: THREE.MeshStandardMaterial;
@@ -1949,18 +2365,49 @@ function buildDetailedFace(params: {
   castShadows?: boolean;
   disposables: Array<{ dispose: () => void }>;
 }): THREE.Group {
-  const { skinColor, hairColor, hairStyle, variantIndex, skinMat, hairMat, bandMat, castShadows = true, disposables } = params;
+  const {
+    skinColor,
+    hairColor,
+    hairStyle,
+    hairFade,
+    beardStyle,
+    beardColor,
+    eyeColor,
+    variantIndex,
+    skinMat,
+    hairMat,
+    bandMat,
+    castShadows = true,
+    disposables,
+  } = params;
   const headGroup = new THREE.Group();
   // Balanced athlete proportions: chin ~1.582m, crown ~1.824m (7.6 heads tall!)
   headGroup.position.set(0, 1.70, 0.010);
 
-  const facialRoll = (variantIndex * 5 + 2) % 8;
-  const beardMode: 'CLEAN' | 'STUBBLE' | 'BOXED' | 'GOATEE' | 'MUSTACHE' =
-    facialRoll <= 3 ? 'STUBBLE' : facialRoll <= 5 ? 'CLEAN' : facialRoll === 6 ? 'BOXED' : 'GOATEE';
-  const fadeLevels: Array<'LOW' | 'MID' | 'HIGH'> = ['LOW', 'MID', 'HIGH'];
-  const hairFade = fadeLevels[(variantIndex * 3) % 3];
+  const styleIdx = hairStyle !== undefined
+    ? ((Math.round(hairStyle) % HAIR_STYLE_COUNT) + HAIR_STYLE_COUNT) % HAIR_STYLE_COUNT
+    : (variantIndex * 3) % 10;
 
-  const faceTex = getFaceDetailTexture(hairColor, beardMode, hairFade);
+  const facialRoll = (variantIndex * 5 + 2) % 8;
+  const resolvedBeardStyle: StarBeardStyle =
+    beardStyle ??
+    (facialRoll <= 3
+      ? 'STUBBLE'
+      : facialRoll <= 5
+        ? 'NONE'
+        : facialRoll === 6
+          ? 'SHORT_BEARD'
+          : 'GOATEE');
+  const texBeardMode =
+    resolvedBeardStyle === 'NONE'
+      ? 'CLEAN'
+      : resolvedBeardStyle;
+  const fadeLevels: Array<'LOW' | 'MID' | 'HIGH'> = ['LOW', 'MID', 'HIGH'];
+  const resolvedHairFade: 'LOW' | 'MID' | 'HIGH' | 'BALD' =
+    styleIdx === 11 ? 'BALD' : (hairFade ?? fadeLevels[(variantIndex * 3) % 3]);
+  const resolvedBeardColor = beardColor ?? hairColor;
+
+  const faceTex = getFaceDetailTexture(hairColor, texBeardMode, resolvedHairFade, resolvedBeardColor);
   const headSkinMat = new THREE.MeshStandardMaterial({
     color: skinColor,
     map: faceTex,
@@ -2018,7 +2465,7 @@ function buildDetailedFace(params: {
     // 4. Recessed Almond Eyes (clean natural flat-seated eyeballs + slim upper lash line, zero torus donuts!)
     const scleraMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ed, roughness: 0.18 });
     const irisMat = new THREE.MeshStandardMaterial({
-      color: IRIS_PALETTE[(variantIndex * 3 + 1) % IRIS_PALETTE.length],
+      color: eyeColor ?? IRIS_PALETTE[(variantIndex * 3 + 1) % IRIS_PALETTE.length],
       roughness: 0.16,
     });
     const pupilMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.1 });
@@ -2061,8 +2508,9 @@ function buildDetailedFace(params: {
     disposables.push(scleraMat, irisMat, pupilMat, lashMat, scleraGeo, irisGeo, pupilGeo, shineGeo, lashGeo);
 
     // 5. Slim Natural Eyebrows flush on brow ridge
+    const browColor = resolvedBeardStyle !== 'NONE' && beardColor !== undefined ? beardColor : hairColor;
     const browMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(hairColor).lerp(new THREE.Color(skinColor), 0.16),
+      color: new THREE.Color(browColor).lerp(new THREE.Color(skinColor), 0.16),
       roughness: 0.88,
     });
     headGroup.add(new THREE.Mesh(getEyebrowGeo(-1), browMat));
@@ -2071,14 +2519,32 @@ function buildDetailedFace(params: {
   }
 
   // 6. Seamless Conforming Sculpted Hair Cap (generated directly from sampleHeadPoint!)
-  const styleIdx = hairStyle !== undefined
-    ? ((Math.round(hairStyle) % 10) + 10) % 10
-    : (variantIndex * 3) % 10;
   const { hairGeo, bandGeo } = getHairStyleGeos(styleIdx);
-  const hairMesh = new THREE.Mesh(hairGeo, hairMat);
-  headGroup.add(hairMesh);
+  if (hairGeo) {
+    const hairMesh = new THREE.Mesh(hairGeo, hairMat);
+    headGroup.add(hairMesh);
+  }
   if (bandGeo) {
     headGroup.add(new THREE.Mesh(bandGeo, bandMat));
+  }
+
+  // 7. Conforming 3D Sculpted Beard & Mustache (cached shared geometry!)
+  const beardGeo = getBeardGeo(resolvedBeardStyle);
+  if (beardGeo) {
+    let beardMat: THREE.MeshStandardMaterial = hairMat;
+    if (resolvedBeardColor !== hairColor) {
+      beardMat = new THREE.MeshStandardMaterial({
+        color: resolvedBeardColor,
+        map: getHairAlbedoTexture(),
+        normalMap: getHairNormalTexture(),
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughness: 0.86,
+        metalness: 0.01,
+      });
+      disposables.push(beardMat);
+    }
+    const beardMesh = new THREE.Mesh(beardGeo, beardMat);
+    headGroup.add(beardMesh);
   }
 
   return headGroup;
@@ -2320,18 +2786,33 @@ export function createPlayerRig3D(
   root.add(shadow);
   disposables.push(shadowGeo);
 
+  // Resolve dedicated star likeness (Neymar, Messi, C. Ronaldo, Vini Jr, etc.) under explicit overrides
+  const likeness = resolveStarLikeness(playerName);
+  const resolvedAppearance: PlayerAppearanceOverrides | undefined =
+    likeness || appearance
+      ? { ...likeness, ...appearance }
+      : undefined;
+
   // Independent prime-stepped variety so skin, hair, and cleats never lock together
-  const skinColor = SKIN_TONES[variantIndex % SKIN_TONES.length];
-  const hairColor = appearance?.hairColor !== undefined
-    ? new THREE.Color(appearance.hairColor).getHex()
+  const skinColor = resolvedAppearance?.skinColor !== undefined
+    ? new THREE.Color(resolvedAppearance.skinColor).getHex()
+    : SKIN_TONES[variantIndex % SKIN_TONES.length];
+  const hairColor = resolvedAppearance?.hairColor !== undefined
+    ? new THREE.Color(resolvedAppearance.hairColor).getHex()
     : HAIR_COLORS[(variantIndex * 5 + 3) % HAIR_COLORS.length];
-  const bootColor = appearance?.bootColor !== undefined
-    ? new THREE.Color(appearance.bootColor).getHex()
+  const beardColor = resolvedAppearance?.beardColor !== undefined
+    ? new THREE.Color(resolvedAppearance.beardColor).getHex()
+    : undefined;
+  const eyeColor = resolvedAppearance?.eyeColor !== undefined
+    ? new THREE.Color(resolvedAppearance.eyeColor).getHex()
+    : undefined;
+  const bootColor = resolvedAppearance?.bootColor !== undefined
+    ? new THREE.Color(resolvedAppearance.bootColor).getHex()
     : BOOT_COLORS[(variantIndex * 7 + 1) % BOOT_COLORS.length];
-  const bootSoleColor = appearance?.bootSoleColor !== undefined
-    ? new THREE.Color(appearance.bootSoleColor).getHex()
+  const bootSoleColor = resolvedAppearance?.bootSoleColor !== undefined
+    ? new THREE.Color(resolvedAppearance.bootSoleColor).getHex()
     : 0xf1f5f9;
-  const jerseyStyle: StarJerseyStyle = isGK ? 'LONG' : (appearance?.jerseyStyle ?? 'SHORT');
+  const jerseyStyle: StarJerseyStyle = isGK ? 'LONG' : (resolvedAppearance?.jerseyStyle ?? 'SHORT');
 
   const primaryHex = isGK ? kit.gkColor : kit.primary;
   const secondaryHex = isGK ? '#0F172A' : kit.secondary;
@@ -2461,11 +2942,15 @@ export function createPlayerRig3D(
   neck.castShadow = castShadows;
   bodyGroup.add(neck);
 
-  // 4. High-Realism 3D Athlete Head (7.6 heads tall, height-calibrated face map & conforming hair)
+  // 4. High-Realism 3D Athlete Head (7.6 heads tall, dedicated likeness/hair/3D beard)
   const headGroup = buildDetailedFace({
     skinColor,
     hairColor,
-    hairStyle: appearance?.hairStyle,
+    hairStyle: resolvedAppearance?.hairStyle,
+    hairFade: resolvedAppearance?.hairFade,
+    beardStyle: resolvedAppearance?.beardStyle,
+    beardColor,
+    eyeColor,
     variantIndex,
     skinMat,
     hairMat,
@@ -2539,7 +3024,7 @@ export function createPlayerRig3D(
 
     shoulder.add(elbow);
     bodyGroup.add(shoulder);
-    return { shoulder, elbow };
+    return { shoulder, elbow, handMesh };
   };
 
   const leftArm = makeArm(-1, isCaptain);
@@ -2639,8 +3124,15 @@ export function createPlayerRig3D(
       skillDir = 1,
       skillKind = 'STEPOVER_RIGHT',
       tackleProgress = 0,
+      standTackleProgress = 0,
+      gkParryFactor = 0,
       diveProgress = 0,
       jumpY = 0,
+      landFactor = 0,
+      isShielding = false,
+      shieldSide = 1,
+      turnRate = 0,
+      fatigueFactor = 0,
       isJockeying = false,
       throwInSwing = 0,
       lateralSpeed = 0,
@@ -2657,7 +3149,13 @@ export function createPlayerRig3D(
       sidelinePhase = 0,
     }) {
       // Frame-rate-independent per-joint exponential damping (weighty torso/hips, snappy ankles/feet)
-      const activeSnap = kickSwing > 0.05 || skillMove > 0.05 || isTackling || isDiving || throwInSwing > 0.05;
+      const activeSnap =
+        kickSwing > 0.05 ||
+        skillMove > 0.05 ||
+        isTackling ||
+        standTackleProgress > 0.02 ||
+        isDiving ||
+        throwInSwing > 0.05;
       const dampK = (lambda: number) => 1 - Math.exp(-lambda * dt);
       const kRoot = dampK(activeSnap ? 20 : 14);
       const kTorso = dampK(activeSnap ? 19 : 12.5);
@@ -2798,39 +3296,129 @@ export function createPlayerRig3D(
         const t = (celebrationTime + celebrationOffset) * celebrationSpeed;
         const m = celebrationMotion ?? 'RUN_ARMS';
 
+        if (!isGK) {
+          const wantPointing = m === 'MESSI_SKY' && t >= 0.52;
+          const targetL = wantPointing ? getPointingHandGeo(-1) : getHandGeo(-1);
+          const targetR = wantPointing ? getPointingHandGeo(1) : getHandGeo(1);
+          if (leftArm.handMesh.geometry !== targetL) leftArm.handMesh.geometry = targetL;
+          if (rightArm.handMesh.geometry !== targetR) rightArm.handMesh.geometry = targetR;
+        }
+
         if (m === 'SIUU') {
-          if (t < 0.7) {
-            targetY = Math.abs(Math.sin(t * 9)) * 0.12;
-            lShX = -Math.sin(t * 9) * 0.7;
-            rShX = Math.sin(t * 9) * 0.7;
-            lHipX = Math.sin(t * 9) * 0.65;
-            rHipX = -Math.sin(t * 9) * 0.65;
+          if (t < 0.65) {
+            targetY = Math.abs(Math.sin(t * 10)) * 0.13;
+            lShX = -Math.sin(t * 10) * 0.72;
+            rShX = Math.sin(t * 10) * 0.72;
+            lHipX = Math.sin(t * 10) * 0.65;
+            rHipX = -Math.sin(t * 10) * 0.65;
             lKneeX = 0.35;
             rKneeX = 0.35;
-          } else if (t < 1.35) {
-            const p = (t - 0.7) / 0.65;
-            targetY = Math.sin(p * Math.PI) * 1.15;
-            targetRotY = p * Math.PI;
-            lShX = -2.2;
-            rShX = -2.2;
+          } else if (t < 1.30) {
+            const p = (t - 0.65) / 0.65;
+            targetY = Math.sin(p * Math.PI) * 1.18;
+            targetRotY = THREE.MathUtils.smoothstep(p, 0.12, 0.92) * Math.PI;
+            lShX = -2.25;
+            rShX = -2.25;
             lShZ = -0.35;
             rShZ = 0.35;
             lKneeX = 0.45;
             rKneeX = 0.45;
           } else {
-            targetY = -0.06;
+            targetY = -0.08;
             targetRotY = Math.PI;
-            targetRotX = -0.12;
-            lShX = 0.45;
-            rShX = 0.45;
-            lShZ = -1.05;
-            rShZ = 1.05;
-            lElbX = -0.15;
-            rElbX = -0.15;
+            targetRotX = -0.14;
+            headRotXOffset = 0.10;
+            lShX = 0.52;
+            rShX = 0.52;
+            lShZ = -1.08;
+            rShZ = 1.08;
+            lElbX = -0.14;
+            rElbX = -0.14;
             lHipX = -0.18;
             rHipX = -0.18;
-            lKneeX = 0.28;
-            rKneeX = 0.28;
+            lHipZ = -0.18;
+            rHipZ = 0.18;
+            lKneeX = 0.34;
+            rKneeX = 0.34;
+          }
+        } else if (m === 'PUNCH_AIR') {
+          // Neymar signature: sprint + soaring vertical air punch + rhythmic fist pumps!
+          if (t < 0.65) {
+            targetY = Math.abs(Math.sin(t * 10)) * 0.12;
+            targetRotX = 0.14;
+            lShX = -Math.sin(t * 10) * 0.72 - 0.25;
+            rShX = Math.sin(t * 10) * 0.72 - 0.25;
+            lElbX = -1.1;
+            rElbX = -1.1;
+            lHipX = Math.sin(t * 10) * 0.68;
+            rHipX = -Math.sin(t * 10) * 0.68;
+            lKneeX = 0.35;
+            rKneeX = 0.35;
+          } else if (t < 1.45) {
+            const p = (t - 0.65) / 0.80;
+            targetY = Math.sin(p * Math.PI) * 0.78;
+            targetRotX = -0.10;
+            torsoRotY = 0.22;
+            headRotXOffset = -0.18;
+            // Right fist punches straight upward high in the air!
+            rShX = -2.92;
+            rShZ = 0.16;
+            rElbX = -0.16;
+            // Left arm tucked back/side dynamically
+            lShX = 0.32;
+            lShZ = -0.52;
+            lElbX = -0.95;
+            // Iconic bent knee tuck in mid-air
+            rHipX = -0.72;
+            rKneeX = 1.24;
+            lHipX = 0.18;
+            lKneeX = 0.34;
+          } else {
+            const pump = Math.abs(Math.sin((t - 1.45) * 7.2));
+            targetY = pump * 0.14;
+            targetRotX = -0.08;
+            headRotXOffset = -0.16;
+            rShX = -2.76 - pump * 0.24;
+            rShZ = 0.18;
+            rElbX = -0.22;
+            lShX = -0.25;
+            lShZ = -0.45;
+            lElbX = -0.85;
+            lHipX = -0.10;
+            rHipX = 0.10;
+            lKneeX = 0.16;
+            rKneeX = 0.16;
+          }
+        } else if (m === 'MESSI_SKY') {
+          // Messi signature: brief proud jog then stops tall, both index fingers pointing to sky, head tilted up!
+          if (t < 0.62) {
+            const jog = Math.sin(t * 9);
+            targetY = Math.abs(jog) * 0.08;
+            lShX = -jog * 0.45 - 0.15;
+            rShX = jog * 0.45 - 0.15;
+            lElbX = -0.85;
+            rElbX = -0.85;
+            lHipX = jog * 0.48;
+            rHipX = -jog * 0.48;
+            lKneeX = 0.24;
+            rKneeX = 0.24;
+          } else {
+            const rise = THREE.MathUtils.smoothstep(t, 0.62, 1.05);
+            targetY = Math.sin(t * 2.2) * 0.015;
+            targetRotX = -0.12 * rise;
+            headRotXOffset = -0.64 * rise;
+            lShX = THREE.MathUtils.lerp(-0.35, -2.78, rise);
+            rShX = THREE.MathUtils.lerp(-0.35, -2.78, rise);
+            lShZ = THREE.MathUtils.lerp(-0.15, -0.26, rise);
+            rShZ = THREE.MathUtils.lerp(0.15, 0.26, rise);
+            lElbX = THREE.MathUtils.lerp(-0.7, -0.20, rise);
+            rElbX = THREE.MathUtils.lerp(-0.7, -0.20, rise);
+            lHipX = -0.12 * rise;
+            rHipX = 0.12 * rise;
+            lHipZ = -0.06 * rise;
+            rHipZ = 0.06 * rise;
+            lKneeX = 0.12 * rise;
+            rKneeX = 0.12 * rise;
           }
         } else if (m === 'KNEE_SLIDE') {
           targetY = -0.36;
@@ -3227,14 +3815,15 @@ export function createPlayerRig3D(
           const dRecovR = rRecov;
           const sway = Math.sin(stridePhase * 0.5);
 
+          const bankTilt = THREE.MathUtils.clamp(turnRate * (0.042 + mf * 0.048), -0.22, 0.22);
           targetY += -0.055 - sprintBoost * 0.018 + Math.abs(Math.sin(stridePhase * 2)) * 0.032 * mf;
           targetX = sway * 0.045 * mf;
           targetRotX = 0.19 + mf * 0.13 + sprintBoost * 0.07;
-          targetRotZ = sway * 0.055 * mf + THREE.MathUtils.clamp(lateralSpeed * -0.032, -0.16, 0.16);
+          targetRotZ = sway * 0.055 * mf + THREE.MathUtils.clamp(lateralSpeed * -0.032, -0.16, 0.16) + bankTilt;
           pelvisRotY = ds * 0.16 * mf;
-          pelvisRotZ = -sway * 0.06 * mf;
+          pelvisRotZ = -sway * 0.06 * mf - bankTilt * 0.32;
           torsoRotY = -ds * 0.22 * mf;
-          torsoRotZ = -sway * 0.03 * mf;
+          torsoRotZ = -sway * 0.03 * mf + bankTilt * 0.48;
           headRotXOffset = 0.14; // Eyes flick subtly forward-down over the ball
 
           // Shorter, spring-loaded athletic strides for close ball control
@@ -3257,6 +3846,31 @@ export function createPlayerRig3D(
           rShY = 0.12 * mf;
           lElbX = -0.78 - mf * 0.34;
           rElbX = -0.78 - mf * 0.34;
+
+          // Athletic ball-shielding stance when tightly pressed while holding possession
+          if (isShielding) {
+            const shSide = shieldSide < 0 ? -1 : 1;
+            targetY -= 0.055;
+            targetRotX += 0.12;
+            torsoRotY += shSide * 0.26;
+            lKneeX += 0.28;
+            rKneeX += 0.28;
+            lHipZ = -0.14;
+            rHipZ = 0.14;
+            if (shSide > 0) {
+              rShZ = 0.86;
+              rShX = -0.44;
+              rElbX = -0.82;
+              lShZ = -0.34;
+              lElbX = -0.92;
+            } else {
+              lShZ = -0.86;
+              lShX = -0.44;
+              lElbX = -0.82;
+              rShZ = 0.34;
+              rElbX = -0.92;
+            }
+          }
 
           // Alternating left/right inside/instep push-touch flick synced with the ball's "biquinho" tap
           if (dribbleTouch > 0.02) {
@@ -3281,6 +3895,7 @@ export function createPlayerRig3D(
           const stridePower = 0.08 + mf * (0.88 + sprintBoost * 0.22);
           const doubleBounce = Math.abs(Math.sin(stridePhase));
           const idleSway = (1 - mf) * Math.sin(elapsed * 1.4) * 0.014;
+          const bankTilt = THREE.MathUtils.clamp(turnRate * (0.036 + mf * 0.055), -0.24, 0.24);
 
           targetY +=
             doubleBounce * mf * (0.095 + sprintBoost * 0.045) -
@@ -3288,14 +3903,14 @@ export function createPlayerRig3D(
             (1 - mf) * breathe * 0.014;
           targetX = idleSway + s * mf * 0.022;
           targetRotX = mf * (0.16 + sprintBoost * 0.16);
-          targetRotZ = s * mf * (0.028 + sprintBoost * 0.022) + THREE.MathUtils.clamp(lateralSpeed * -0.028, -0.14, 0.14);
+          targetRotZ = s * mf * (0.028 + sprintBoost * 0.022) + THREE.MathUtils.clamp(lateralSpeed * -0.028, -0.14, 0.14) + bankTilt;
 
           // Authentic hip-shoulder counter-rotation (pelvis twists opposite to torso!)
           pelvisRotY = s * mf * (0.16 + sprintBoost * 0.08);
-          pelvisRotZ = -s * mf * 0.055;
+          pelvisRotZ = -s * mf * 0.055 - bankTilt * 0.28;
           torsoRotY = -s * mf * (0.22 + sprintBoost * 0.14);
           torsoRotX = mf * 0.05;
-          torsoRotZ = -s * mf * 0.03;
+          torsoRotZ = -s * mf * 0.03 + bankTilt * 0.44;
 
           // Asymmetric knee-drive forward + energetic rear extension
           lHipX = (-lDrive * 1.06 + lBack * 0.78) * stridePower;
@@ -3327,32 +3942,34 @@ export function createPlayerRig3D(
           lShY = -lDrive * mf * 0.24;
           rShY = rDrive * mf * 0.24;
 
-          // Smoothly blend goalkeeper ready-crouch <-> run (no hard pop at mf === 0.48!)
+          // Smoothly blend goalkeeper ready-crouch <-> lateral shuffle <-> sprint
           if (isGkFlag) {
-            const gkReadyW = 1 - THREE.MathUtils.smoothstep(mf, 0.28, 0.68);
+            const gkReadyW = 1 - THREE.MathUtils.smoothstep(mf, 0.30, 0.72);
             if (gkReadyW > 0.01) {
-              const sway = Math.sin(elapsed * 2.8) * 0.028;
-              const sidestep = s * mf * 0.58;
-              targetY = THREE.MathUtils.lerp(targetY, -0.1 + jumpY + Math.abs(s) * mf * 0.04, gkReadyW);
+              const latAmt = Math.min(1, Math.abs(lateralSpeed) / 3.8);
+              const sway = Math.sin(elapsed * 2.8) * 0.024;
+              const shuffleStep = Math.sin(elapsed * 10.5 + stridePhase * 0.5) * latAmt;
+              const sidestep = s * mf * 0.52 + shuffleStep * 0.28;
+              targetY = THREE.MathUtils.lerp(targetY, -0.1 + jumpY + Math.abs(sidestep) * 0.045, gkReadyW);
               targetX = THREE.MathUtils.lerp(targetX, sway * (1 - mf), gkReadyW);
-              targetRotX = THREE.MathUtils.lerp(targetRotX, 0.22, gkReadyW);
-              targetRotZ = THREE.MathUtils.lerp(targetRotZ, sway * 0.4, gkReadyW);
-              lHipX = THREE.MathUtils.lerp(lHipX, -0.34 + sidestep * 0.35, gkReadyW);
-              rHipX = THREE.MathUtils.lerp(rHipX, -0.34 - sidestep * 0.35, gkReadyW);
-              lHipZ = THREE.MathUtils.lerp(lHipZ, -0.16, gkReadyW);
-              rHipZ = THREE.MathUtils.lerp(rHipZ, 0.16, gkReadyW);
-              lKneeX = THREE.MathUtils.lerp(lKneeX, 0.58 + Math.max(0, c * mf * 0.28), gkReadyW);
-              rKneeX = THREE.MathUtils.lerp(rKneeX, 0.58 + Math.max(0, -c * mf * 0.28), gkReadyW);
+              targetRotX = THREE.MathUtils.lerp(targetRotX, 0.23, gkReadyW);
+              targetRotZ = THREE.MathUtils.lerp(targetRotZ, sway * 0.4 + THREE.MathUtils.clamp(lateralSpeed * -0.036, -0.14, 0.14), gkReadyW);
+              lHipX = THREE.MathUtils.lerp(lHipX, -0.36 + sidestep * 0.35, gkReadyW);
+              rHipX = THREE.MathUtils.lerp(rHipX, -0.36 - sidestep * 0.35, gkReadyW);
+              lHipZ = THREE.MathUtils.lerp(lHipZ, -0.18 - Math.max(0, -shuffleStep) * 0.16, gkReadyW);
+              rHipZ = THREE.MathUtils.lerp(rHipZ, 0.18 + Math.max(0, shuffleStep) * 0.16, gkReadyW);
+              lKneeX = THREE.MathUtils.lerp(lKneeX, 0.60 + Math.abs(shuffleStep) * 0.28 + Math.max(0, c * mf * 0.24), gkReadyW);
+              rKneeX = THREE.MathUtils.lerp(rKneeX, 0.60 + Math.abs(shuffleStep) * 0.28 + Math.max(0, -c * mf * 0.24), gkReadyW);
               lAnkX = THREE.MathUtils.lerp(lAnkX, -0.18, gkReadyW);
               rAnkX = THREE.MathUtils.lerp(rAnkX, -0.18, gkReadyW);
               lShX = THREE.MathUtils.lerp(lShX, -0.78 + breathe * 0.04, gkReadyW);
               rShX = THREE.MathUtils.lerp(rShX, -0.78 - breathe * 0.04, gkReadyW);
-              lShZ = THREE.MathUtils.lerp(lShZ, -0.46, gkReadyW);
-              rShZ = THREE.MathUtils.lerp(rShZ, 0.46, gkReadyW);
+              lShZ = THREE.MathUtils.lerp(lShZ, -0.48, gkReadyW);
+              rShZ = THREE.MathUtils.lerp(rShZ, 0.48, gkReadyW);
               lShY = THREE.MathUtils.lerp(lShY, 0.22, gkReadyW);
               rShY = THREE.MathUtils.lerp(rShY, -0.22, gkReadyW);
-              lElbX = THREE.MathUtils.lerp(lElbX, -0.92, gkReadyW);
-              rElbX = THREE.MathUtils.lerp(rElbX, -0.92, gkReadyW);
+              lElbX = THREE.MathUtils.lerp(lElbX, -0.94, gkReadyW);
+              rElbX = THREE.MathUtils.lerp(rElbX, -0.94, gkReadyW);
             }
           }
 
@@ -3376,6 +3993,29 @@ export function createPlayerRig3D(
             lElbX = THREE.MathUtils.lerp(lElbX, -0.95, jw);
             rElbX = THREE.MathUtils.lerp(rElbX, -0.95, jw);
           }
+
+          // Visible low-stamina fatigue posture (heavy breathing + slight shoulder slump when jogging/idle)
+          if (fatigueFactor > 0.05 && mf < 0.62 && !isShielding) {
+            const ff = THREE.MathUtils.clamp(fatigueFactor, 0, 1) * (1 - mf * 0.65);
+            const pant = Math.sin(elapsed * 4.8);
+            torsoRotX += (0.09 + pant * 0.04) * ff;
+            headRotXOffset += (0.16 + pant * 0.03) * ff;
+            lElbX = THREE.MathUtils.lerp(lElbX, -0.45, ff * 0.45);
+            rElbX = THREE.MathUtils.lerp(rElbX, -0.45, ff * 0.45);
+          }
+        }
+
+        // Landing shock-absorption crouch after headers or aerial leaps
+        if (landFactor > 0.02) {
+          const lf = Math.sin(THREE.MathUtils.clamp(landFactor, 0, 1) * Math.PI);
+          targetY -= 0.13 * lf;
+          targetRotX += 0.15 * lf;
+          lHipX = THREE.MathUtils.lerp(lHipX, -0.34, lf * 0.72);
+          rHipX = THREE.MathUtils.lerp(rHipX, -0.34, lf * 0.72);
+          lKneeX = THREE.MathUtils.lerp(lKneeX, 0.66, lf * 0.78);
+          rKneeX = THREE.MathUtils.lerp(rKneeX, 0.66, lf * 0.78);
+          lShZ = THREE.MathUtils.lerp(lShZ, -0.68, lf * 0.65);
+          rShZ = THREE.MathUtils.lerp(rShZ, 0.68, lf * 0.65);
         }
 
         // Plant-foot braking / sharp cut lean-back overlay
@@ -3518,6 +4158,7 @@ export function createPlayerRig3D(
           const isGkPunt = kickKind === 'GK_PUNT';
           const isGkKick = kickKind === 'GK_KICK';
           const isPass = kickKind === 'PASS';
+          const isChip = kickKind === 'CHIP';
           const f = kickFoot < 0 ? -1 : 1; // 1 = right leg kicks, -1 = left leg kicks
 
           // Smooth curves for wind-up -> whip strike -> follow-through
@@ -3525,7 +4166,7 @@ export function createPlayerRig3D(
           const strike = THREE.MathUtils.smoothstep(p, 0.16, 0.52);
           const followDecay = 1 - THREE.MathUtils.smoothstep(p, 0.68, 1.0);
           const blend = Math.sin(THREE.MathUtils.clamp(p, 0, 1) * Math.PI);
-          const powerW = isVolley ? 1.2 : isGkKick ? 1.24 : isGkPunt ? 1.12 : isPass ? 0.68 : 1.0;
+          const powerW = isVolley ? 1.2 : isGkKick ? 1.24 : isGkPunt ? 1.12 : isChip ? 0.78 : isPass ? 0.68 : 1.0;
 
           if (isHeader) {
             // Explosive jumping header: arch spine back -> snap forehead down through ball
@@ -3591,6 +4232,21 @@ export function createPlayerRig3D(
               kShX = 0.62 * strike - 0.3 * windup;
               kShZ = f * 0.52;
               targetY += Math.sin(p * Math.PI) * 0.08;
+            } else if (isChip) {
+              // Cavadinha: sharp short back-swing, toe scoops underneath ball with upright chest & short stab follow-through
+              kHipX = windup * 0.34 - strike * 0.72 * followDecay;
+              kKneeX = windup * 0.88 + strike * 0.36;
+              kAnkX = -0.26 * strike * followDecay; // toe dorsiflexed to scoop underneath
+              pHipX = 0.22;
+              pKneeX = 0.34;
+              targetRotX = THREE.MathUtils.lerp(targetRotX, 0.06 * windup - 0.18 * strike, blend);
+              torsoRotY = THREE.MathUtils.lerp(torsoRotY, f * (-0.18 * strike + 0.14 * windup), blend);
+              pShX = -0.68 * strike;
+              pShZ = -f * 0.54;
+              kShX = 0.44 * strike;
+              kShZ = f * 0.42;
+              pElbX = -0.52;
+              kElbX = -0.46;
             } else if (isPass) {
               kHipX = windup * 0.38 - strike * 0.86 * followDecay;
               kKneeX = windup * 0.72 + strike * 0.22;
@@ -3664,6 +4320,51 @@ export function createPlayerRig3D(
           }
         }
 
+        // Standing tackle / poke lunge animation (Bote em pé!)
+        if (standTackleProgress > 0.02) {
+          const stp = THREE.MathUtils.clamp(standTackleProgress, 0, 1);
+          const lunge = Math.sin(Math.min(1, stp / 0.78) * Math.PI);
+          const f = kickFoot < 0 ? -1 : 1;
+          targetY -= 0.14 * lunge;
+          targetRotX = THREE.MathUtils.lerp(targetRotX, 0.24 * lunge, 0.85);
+          torsoRotY = THREE.MathUtils.lerp(torsoRotY, -f * 0.38 * lunge, 0.88);
+          pelvisRotY = THREE.MathUtils.lerp(pelvisRotY, f * 0.28 * lunge, 0.85);
+          if (f > 0) {
+            rHipX = THREE.MathUtils.lerp(rHipX, -1.08 * lunge, 0.92);
+            rKneeX = THREE.MathUtils.lerp(rKneeX, 0.14 * lunge, 0.9);
+            rAnkX = 0.28 * lunge;
+            lHipX = THREE.MathUtils.lerp(lHipX, 0.42 * lunge, 0.85);
+            lKneeX = THREE.MathUtils.lerp(lKneeX, 0.62 * lunge, 0.85);
+          } else {
+            lHipX = THREE.MathUtils.lerp(lHipX, -1.08 * lunge, 0.92);
+            lKneeX = THREE.MathUtils.lerp(lKneeX, 0.14 * lunge, 0.9);
+            lAnkX = 0.28 * lunge;
+            rHipX = THREE.MathUtils.lerp(rHipX, 0.42 * lunge, 0.85);
+            rKneeX = THREE.MathUtils.lerp(rKneeX, 0.62 * lunge, 0.85);
+          }
+          lShZ = THREE.MathUtils.lerp(lShZ, -0.78, lunge * 0.85);
+          rShZ = THREE.MathUtils.lerp(rShZ, 0.78, lunge * 0.85);
+          lShX = THREE.MathUtils.lerp(lShX, -0.52 * lunge, 0.75);
+          rShX = THREE.MathUtils.lerp(rShX, -0.52 * lunge, 0.75);
+        }
+
+        // Goalkeeper parry-and-recover crouch (replaces outfield stun wobble!)
+        if (gkParryFactor > 0.02 && isGkFlag) {
+          const pf = Math.sin(THREE.MathUtils.clamp(gkParryFactor, 0, 1) * Math.PI);
+          targetY -= 0.16 * pf;
+          targetRotX = THREE.MathUtils.lerp(targetRotX, 0.28, pf * 0.85);
+          lHipX = THREE.MathUtils.lerp(lHipX, -0.45, pf * 0.8);
+          rHipX = THREE.MathUtils.lerp(rHipX, -0.45, pf * 0.8);
+          lKneeX = THREE.MathUtils.lerp(lKneeX, 0.72, pf * 0.85);
+          rKneeX = THREE.MathUtils.lerp(rKneeX, 0.72, pf * 0.85);
+          lShX = THREE.MathUtils.lerp(lShX, -1.05, pf * 0.85);
+          rShX = THREE.MathUtils.lerp(rShX, -1.05, pf * 0.85);
+          lShZ = THREE.MathUtils.lerp(lShZ, -0.48, pf * 0.8);
+          rShZ = THREE.MathUtils.lerp(rShZ, 0.48, pf * 0.8);
+          lElbX = -0.68;
+          rElbX = -0.68;
+        }
+
         // Stumble / collision hit-reaction overlay (renders stunTimer visibly!)
         if (stunFactor > 0.02) {
           const sf = THREE.MathUtils.clamp(stunFactor, 0, 1);
@@ -3692,6 +4393,14 @@ export function createPlayerRig3D(
       const sRZ = Number.isFinite(targetRotZ) ? targetRotZ : 0;
       // Keep multi-turn celebration spins wrapped nicely once returning to live play
       if (!celebrating) {
+        if (!isGK) {
+          if (leftArm.handMesh.geometry !== getHandGeo(-1)) {
+            leftArm.handMesh.geometry = getHandGeo(-1);
+          }
+          if (rightArm.handMesh.geometry !== getHandGeo(1)) {
+            rightArm.handMesh.geometry = getHandGeo(1);
+          }
+        }
         if (Math.abs(bodyGroup.rotation.x) > Math.PI * 1.1) {
           bodyGroup.rotation.x = Math.atan2(Math.sin(bodyGroup.rotation.x), Math.cos(bodyGroup.rotation.x));
         }

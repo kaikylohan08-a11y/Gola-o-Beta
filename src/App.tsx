@@ -755,13 +755,24 @@ export default function App() {
         syncMoveFromKeys();
       } else if (e.code === 'Space' || e.code === 'KeyJ' || e.code === 'KeyX') {
         engineRef.current?.triggerShootDown();
+      } else if (e.code === 'KeyT') {
+        engineRef.current?.triggerShootDown();
+        engineRef.current?.setChipShot(true);
       } else if (e.code === 'KeyK' || e.code === 'KeyE' || e.code === 'KeyZ') {
         engineRef.current?.triggerPassDown();
+      } else if (e.code === 'KeyB') {
+        engineRef.current?.triggerStandTackle();
       } else if (e.code === 'KeyG' || e.code === 'KeyR') {
         engineRef.current?.triggerPassDown();
         engineRef.current?.setCrossPass(true);
       } else if (e.code === 'KeyQ' || e.code === 'KeyL' || e.code === 'KeyC') {
         engineRef.current?.triggerLobDown();
+      } else if (e.code === 'KeyY') {
+        engineRef.current?.triggerLobDown();
+        engineRef.current?.setLoftedThrough(true);
+      } else if (e.code === 'Backspace' || e.code === 'KeyU') {
+        e.preventDefault();
+        engineRef.current?.triggerSuperCancel();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         engineRef.current?.triggerSprint(true);
       } else if (e.code === 'KeyF' || e.code === 'KeyV') {
@@ -784,11 +795,11 @@ export default function App() {
         )
       ) {
         syncMoveFromKeys();
-      } else if (e.code === 'Space' || e.code === 'KeyJ' || e.code === 'KeyX') {
+      } else if (e.code === 'Space' || e.code === 'KeyJ' || e.code === 'KeyX' || e.code === 'KeyT') {
         engineRef.current?.triggerShootUp();
       } else if (e.code === 'KeyK' || e.code === 'KeyE' || e.code === 'KeyZ' || e.code === 'KeyG' || e.code === 'KeyR') {
         engineRef.current?.triggerPassUp();
-      } else if (e.code === 'KeyQ' || e.code === 'KeyL' || e.code === 'KeyC') {
+      } else if (e.code === 'KeyQ' || e.code === 'KeyL' || e.code === 'KeyC' || e.code === 'KeyY') {
         engineRef.current?.triggerLobUp();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         engineRef.current?.triggerSprint(false);
@@ -1219,11 +1230,15 @@ export default function App() {
             <div className="flex flex-col items-center gap-0.5 rounded-md bg-[#0B1A13]/88 border border-white/15 px-2.5 py-1">
               <span
                 className={`text-[10px] font-bold uppercase tracking-wider leading-none ${
-                  hud.isFinesseCharge
-                    ? 'text-cyan-300'
-                    : hud.isCrossCharge
-                      ? 'text-emerald-300'
-                      : 'text-white/90'
+                  hud.isChipCharge
+                    ? 'text-rose-300'
+                    : hud.isFinesseCharge
+                      ? 'text-cyan-300'
+                      : hud.isCrossCharge
+                        ? 'text-emerald-300'
+                        : hud.isLoftedThroughCharge
+                          ? 'text-cyan-300'
+                          : 'text-white/90'
                 }`}
               >
                 {hud.chargeKind === 'PASS'
@@ -1231,17 +1246,25 @@ export default function App() {
                     ? 'Cruzamento'
                     : 'Passe'
                   : hud.chargeKind === 'LOB'
-                    ? 'Enfiada'
-                    : hud.isFinesseCharge
-                      ? 'Chute Colocado'
-                      : 'Chute'}
+                    ? hud.isLoftedThroughCharge
+                      ? 'Enfiada por Cima'
+                      : 'Enfiada'
+                    : hud.isChipCharge
+                      ? 'Cavadinha'
+                      : hud.isFinesseCharge
+                        ? 'Chute Colocado'
+                        : 'Chute'}
               </span>
               <div className="relative h-2 w-28 sm:w-32 rounded-full bg-white/15 overflow-hidden">
-                {(hud.isFinesseCharge || hud.isCrossCharge) && (
+                {(hud.isFinesseCharge || hud.isCrossCharge || hud.isChipCharge) && (
                   <span
                     aria-hidden="true"
                     className={`pointer-events-none absolute inset-y-0 left-[30%] w-[46%] border-x border-white/60 ${
-                      hud.isCrossCharge ? 'bg-emerald-300/15' : 'bg-cyan-300/15'
+                      hud.isChipCharge
+                        ? 'bg-rose-300/15'
+                        : hud.isCrossCharge
+                          ? 'bg-emerald-300/15'
+                          : 'bg-cyan-300/15'
                     }`}
                   />
                 )}
@@ -1257,18 +1280,24 @@ export default function App() {
                             : 'bg-amber-400'
                         : 'bg-sky-400'
                       : hud.chargeKind === 'LOB'
-                        ? 'bg-lime-400'
-                        : hud.isFinesseCharge
-                          ? hud.shotCharge > 0.78
+                        ? hud.isLoftedThroughCharge
+                          ? 'bg-cyan-400'
+                          : 'bg-lime-400'
+                        : hud.isChipCharge
+                          ? hud.shotCharge > 0.76
                             ? 'bg-red-500'
-                            : hud.shotCharge >= 0.3
-                              ? 'bg-cyan-400'
-                              : 'bg-amber-400'
-                          : hud.shotCharge > 0.78
-                            ? 'bg-red-500'
-                            : hud.shotCharge > 0.45
-                              ? 'bg-orange-400'
-                              : 'bg-[#F5B700]'
+                            : 'bg-rose-400'
+                          : hud.isFinesseCharge
+                            ? hud.shotCharge > 0.78
+                              ? 'bg-red-500'
+                              : hud.shotCharge >= 0.3
+                                ? 'bg-cyan-400'
+                                : 'bg-amber-400'
+                            : hud.shotCharge > 0.78
+                              ? 'bg-red-500'
+                              : hud.shotCharge > 0.45
+                                ? 'bg-orange-400'
+                                : 'bg-[#F5B700]'
                   }`}
                 />
               </div>
@@ -1504,6 +1533,10 @@ export default function App() {
             shotCharge={hud?.shotCharge ?? 0}
             chargeKind={hud?.chargeKind ?? null}
             isCrossCharge={hud?.isCrossCharge ?? false}
+            isChipCharge={hud?.isChipCharge ?? false}
+            isLoftedThroughCharge={hud?.isLoftedThroughCharge ?? false}
+            canCallPass={hud?.canCallPass ?? false}
+            isChargingShot={hud?.chargeKind === 'SHOT' && (hud?.shotCharge ?? 0) > 0.02}
             visible={showTouchControls}
             starMode={mode === 'STAR'}
           />

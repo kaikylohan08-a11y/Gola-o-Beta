@@ -8,6 +8,10 @@ interface TouchControlsProps {
   shotCharge: number;
   chargeKind?: 'SHOT' | 'PASS' | 'LOB' | null;
   isCrossCharge?: boolean;
+  isChipCharge?: boolean;
+  isLoftedThroughCharge?: boolean;
+  canCallPass?: boolean;
+  isChargingShot?: boolean;
   visible: boolean;
   starMode?: boolean;
 }
@@ -80,6 +84,10 @@ export function TouchControls({
   shotCharge,
   chargeKind = null,
   isCrossCharge = false,
+  isChipCharge = false,
+  isLoftedThroughCharge = false,
+  canCallPass = false,
+  isChargingShot = false,
   visible,
   starMode = false,
 }: TouchControlsProps) {
@@ -89,18 +97,25 @@ export function TouchControls({
   const [passPressed, setPassPressed] = useState(false);
   const [lobPressed, setLobPressed] = useState(false);
   const [sprintPressed, setSprintPressed] = useState(false);
+  const [superCancelFlash, setSuperCancelFlash] = useState(false);
 
   const stickPointerId = useRef<number | null>(null);
   const stickCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const stickLastSample = useRef<{ x: number; y: number; t: number }>({ x: 0, y: 0, t: 0 });
+  const superCancelTriggeredRef = useRef<boolean>(false);
+  const superCancelTimerRef = useRef<number | null>(null);
+
   const shootPointerId = useRef<number | null>(null);
   const passPointerId = useRef<number | null>(null);
   const lobPointerId = useRef<number | null>(null);
   const sprintPointerId = useRef<number | null>(null);
 
-  // Chute -> Drag DOWN for Colocado (Finesse Shot)
+  // Chute -> Drag DOWN for Colocado (Finesse Shot), Drag UP for Cavadinha (Chip Shot)
   const shootStartY = useRef<number>(0);
   const isFinesseRef = useRef<boolean>(false);
+  const isChipRef = useRef<boolean>(false);
   const [isFinesse, setIsFinesse] = useState(false);
+  const [isChip, setIsChip] = useState(false);
   const [shootDragY, setShootDragY] = useState(0);
 
   // Passe -> Drag UP for Cruzamento (Lofted Cross / Long Lob)
@@ -108,6 +123,12 @@ export function TouchControls({
   const isCrossRef = useRef<boolean>(false);
   const [isCross, setIsCross] = useState(false);
   const [passDragY, setPassDragY] = useState(0);
+
+  // Enfiada -> Drag UP for Enfiada por Cima (Lofted Through Ball)
+  const lobStartY = useRef<number>(0);
+  const isLoftedRef = useRef<boolean>(false);
+  const [isLofted, setIsLofted] = useState(false);
+  const [lobDragY, setLobDragY] = useState(0);
 
   // Acelerar & Finta -> Hold to sprint, drag in 4 directions for distinct skill moves
   const sprintStartPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -117,7 +138,7 @@ export function TouchControls({
 
   if (!visible) return null;
 
-  const updateStick = (clientX: number, clientY: number) => {
+  const updateStick = (clientX: number, clientY: number, checkFlick = false) => {
     const dx = clientX - stickCenter.current.x;
     const dy = clientY - stickCenter.current.y;
     const dist = Math.hypot(dx, dy);
@@ -129,14 +150,29 @@ export function TouchControls({
     setStickOffset({ x: ox, y: oy });
 
     const deadzone = 5;
-    if (dist < deadzone) {
-      engineRef.current?.setInputState({ moveX: 0, moveY: 0 });
-    } else {
-      engineRef.current?.setInputState({
-        moveX: ox / STICK_RADIUS,
-        moveY: oy / STICK_RADIUS,
-      });
+    const normX = dist < deadzone ? 0 : ox / STICK_RADIUS;
+    const normY = dist < deadzone ? 0 : oy / STICK_RADIUS;
+    engineRef.current?.setInputState({ moveX: normX, moveY: normY });
+
+    const now = performance.now();
+    if (checkFlick && (shootPressed || isChargingShot) && !superCancelTriggeredRef.current) {
+      const stepDx = clientX - stickLastSample.current.x;
+      const stepDy = clientY - stickLastSample.current.y;
+      const stepDist = Math.hypot(stepDx, stepDy);
+      const dtSec = Math.max(0.008, (now - stickLastSample.current.t) / 1000);
+      const vel = stepDist / dtSec;
+      if (vel > 280 && stepDist >= 11 && dist >= 10) {
+        const flickLen = Math.hypot(stepDx, stepDy) || 1;
+        const canceled = engineRef.current?.triggerSuperCancel(stepDx / flickLen, stepDy / flickLen);
+        if (canceled) {
+          superCancelTriggeredRef.current = true;
+          setSuperCancelFlash(true);
+          if (superCancelTimerRef.current !== null) window.clearTimeout(superCancelTimerRef.current);
+          superCancelTimerRef.current = window.setTimeout(() => setSuperCancelFlash(false), 520);
+        }
+      }
     }
+    stickLastSample.current = { x: clientX, y: clientY, t: now };
   };
 
   const handleStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -145,14 +181,15 @@ export function TouchControls({
     const rect = e.currentTarget.getBoundingClientRect();
     stickPointerId.current = e.pointerId;
     stickCenter.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    stickLastSample.current = { x: e.clientX, y: e.clientY, t: performance.now() };
     setStickActive(true);
-    updateStick(e.clientX, e.clientY);
+    updateStick(e.clientX, e.clientY, false);
   };
 
   const handleStickMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (stickPointerId.current !== e.pointerId) return;
     e.preventDefault();
-    updateStick(e.clientX, e.clientY);
+    updateStick(e.clientX, e.clientY, true);
   };
 
   const handleStickUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -169,7 +206,10 @@ export function TouchControls({
     shootPointerId.current = e.pointerId;
     shootStartY.current = e.clientY;
     isFinesseRef.current = false;
+    isChipRef.current = false;
+    superCancelTriggeredRef.current = false;
     setIsFinesse(false);
+    setIsChip(false);
     setShootDragY(0);
     setShootPressed(true);
     engineRef.current?.triggerShootDown();
@@ -178,34 +218,47 @@ export function TouchControls({
   const handleShootMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (shootPointerId.current !== e.pointerId) return;
     const dy = e.clientY - shootStartY.current;
-    setShootDragY(Math.max(0, Math.min(18, dy)));
+    setShootDragY(Math.max(-18, Math.min(18, dy)));
     const finesseActive = dy > 12;
+    const chipActive = dy < -12;
     if (finesseActive !== isFinesseRef.current) {
       isFinesseRef.current = finesseActive;
       setIsFinesse(finesseActive);
       engineRef.current?.setFinesseShot(finesseActive);
+    }
+    if (chipActive !== isChipRef.current) {
+      isChipRef.current = chipActive;
+      setIsChip(chipActive);
+      engineRef.current?.setChipShot(chipActive);
     }
   };
 
   const handleShootUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (shootPointerId.current !== e.pointerId) return;
     shootPointerId.current = null;
+    superCancelTriggeredRef.current = false;
     setShootPressed(false);
     isFinesseRef.current = false;
+    isChipRef.current = false;
     setIsFinesse(false);
+    setIsChip(false);
     setShootDragY(0);
-    // Keep engine isFinesseShot latched until performShot() consumes and clears it on the next frame
+    // Keep engine isFinesseShot / isChipShot latched until performShot() consumes them on the next frame
     engineRef.current?.triggerShootUp();
   };
 
   const handleShootCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (shootPointerId.current !== e.pointerId) return;
     shootPointerId.current = null;
+    superCancelTriggeredRef.current = false;
     setShootPressed(false);
     isFinesseRef.current = false;
+    isChipRef.current = false;
     setIsFinesse(false);
+    setIsChip(false);
     setShootDragY(0);
     engineRef.current?.setFinesseShot(false);
+    engineRef.current?.setChipShot(false);
     engineRef.current?.triggerShootUp();
   };
 
@@ -259,14 +312,44 @@ export function TouchControls({
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     lobPointerId.current = e.pointerId;
+    lobStartY.current = e.clientY;
+    isLoftedRef.current = false;
+    setIsLofted(false);
+    setLobDragY(0);
     setLobPressed(true);
     engineRef.current?.triggerLobDown();
+  };
+
+  const handleLobMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (lobPointerId.current !== e.pointerId) return;
+    const dy = e.clientY - lobStartY.current;
+    setLobDragY(Math.min(0, Math.max(-18, dy)));
+    const loftedActive = dy < -CROSS_DRAG_THRESHOLD;
+    if (loftedActive !== isLoftedRef.current) {
+      isLoftedRef.current = loftedActive;
+      setIsLofted(loftedActive);
+      engineRef.current?.setLoftedThrough(loftedActive);
+    }
   };
 
   const handleLobUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (lobPointerId.current !== e.pointerId) return;
     lobPointerId.current = null;
     setLobPressed(false);
+    isLoftedRef.current = false;
+    setIsLofted(false);
+    setLobDragY(0);
+    engineRef.current?.triggerLobUp();
+  };
+
+  const handleLobCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (lobPointerId.current !== e.pointerId) return;
+    lobPointerId.current = null;
+    setLobPressed(false);
+    isLoftedRef.current = false;
+    setIsLofted(false);
+    setLobDragY(0);
+    engineRef.current?.setLoftedThrough(false);
     engineRef.current?.triggerLobUp();
   };
 
@@ -332,13 +415,18 @@ export function TouchControls({
     shotCharge > 0.78 ? '#EF4444' : shotCharge > 0.45 ? '#F97316' : '#F5B700';
   const finesseRingColor =
     shotCharge > 0.78 ? '#EF4444' : shotCharge >= 0.3 ? '#38BDF8' : '#F5B700';
+  const chipRingColor =
+    shotCharge > 0.76 ? '#EF4444' : '#FB7185';
   const crossRingColor =
     shotCharge > 0.8 ? '#EF4444' : shotCharge >= 0.28 ? '#34D399' : '#F5B700';
   const showCrossStyle = hasBall && (isCross || (chargeKind === 'PASS' && isCrossCharge));
+  const showChipStyle = hasBall && (isChip || (chargeKind === 'SHOT' && isChipCharge));
+  const showFinesseStyle = hasBall && !showChipStyle && isFinesse;
+  const showLoftedStyle = hasBall && (isLofted || (chargeKind === 'LOB' && isLoftedThroughCharge));
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-2 z-30 flex items-end justify-between px-3 pb-safe pl-safe pr-safe sm:px-6 sm:bottom-3">
-      {/* Left Thumb: Analog Joystick (no backdrop-blur over WebGL) */}
+      {/* Left Thumb: Analog Joystick (hold Shoot + rapid flick triggers Super Cancel!) */}
       <div
         onPointerDown={handleStickDown}
         onPointerMove={handleStickMove}
@@ -346,12 +434,19 @@ export function TouchControls({
         onPointerCancel={handleStickUp}
         style={{ touchAction: 'none' }}
         className={`pointer-events-auto relative flex h-24 w-24 sm:h-28 sm:w-28 items-center justify-center rounded-full border-2 transition-colors ${
-          stickActive
-            ? 'border-[#8FC292]/85 bg-[#1e3e24]/55'
-            : 'border-white/35 bg-[#1e3e24]/38'
+          superCancelFlash
+            ? 'border-amber-300 bg-amber-500/35 shadow-[0_0_16px_rgba(251,191,36,0.75)]'
+            : stickActive
+              ? 'border-[#8FC292]/85 bg-[#1e3e24]/55'
+              : 'border-white/35 bg-[#1e3e24]/38'
         }`}
         aria-label="Analógico de movimento"
       >
+        {superCancelFlash && (
+          <span className="pointer-events-none absolute -top-3 whitespace-nowrap rounded-full bg-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-slate-950 shadow-md">
+            Cancel
+          </span>
+        )}
         <span className="pointer-events-none absolute top-2 h-2 w-0.5 bg-white/35 rounded-full" />
         <span className="pointer-events-none absolute bottom-2 h-2 w-0.5 bg-white/35 rounded-full" />
         <span className="pointer-events-none absolute left-2 h-0.5 w-2 bg-white/35 rounded-full" />
@@ -362,34 +457,53 @@ export function TouchControls({
             transform: `translate3d(${stickOffset.x}px, ${stickOffset.y}px, 0)`,
           }}
           className={`pointer-events-none h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${
-            stickActive
-              ? 'border-white/90 bg-[#6ca272]/60'
-              : 'border-white/75 bg-white/25'
+            superCancelFlash
+              ? 'border-amber-200 bg-amber-400/55'
+              : stickActive
+                ? 'border-white/90 bg-[#6ca272]/60'
+                : 'border-white/75 bg-white/25'
           }`}
         />
       </div>
 
       {/* Right Thumb: 4-Button eFootball/PES Action Cluster */}
       <div className="pointer-events-auto relative h-[178px] w-[206px] sm:h-[206px] sm:w-[238px]">
-        {/* Enfiada / Profundidade rasteira (mid-left / upper-center) */}
+        {/* Enfiada / Profundidade (arrastar para cima = Enfiada por cima!) */}
         <button
           type="button"
           onPointerDown={handleLobDown}
+          onPointerMove={handleLobMove}
           onPointerUp={handleLobUp}
-          onPointerCancel={handleLobUp}
-          style={{ touchAction: 'none' }}
+          onPointerCancel={handleLobCancel}
+          style={{
+            touchAction: 'none',
+            transform: lobDragY < 0 ? `translate3d(0, ${lobDragY * 0.65}px, 0)` : undefined,
+          }}
           className={`${baseDiscClass} right-[82px] top-[22px] h-[70px] w-[70px] sm:right-[96px] sm:top-[26px] sm:h-[82px] sm:w-[82px] ${
-            lobPressed ? activeDiscClass : idleDiscClass
+            showLoftedStyle
+              ? 'border-cyan-300 bg-[radial-gradient(circle_at_50%_32%,rgba(34,211,238,0.92),rgba(8,145,178,0.9)_60%,rgba(22,78,99,0.92)_100%)] shadow-[0_0_15px_rgba(34,211,238,0.65)]'
+              : lobPressed
+                ? activeDiscClass
+                : idleDiscClass
           }`}
         >
           <ButtonPips />
-          {chargeKind === 'LOB' && <ChargeRing charge={shotCharge} color="#A3E635" />}
-          <span className="text-[11px] sm:text-[12.5px] font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-            {hasBall ? 'Enfiada' : starMode ? 'Correr' : 'Trocar'}
-          </span>
+          {chargeKind === 'LOB' && (
+            <ChargeRing charge={shotCharge} color={showLoftedStyle ? '#22D3EE' : '#A3E635'} />
+          )}
+          <div className="flex flex-col items-center justify-center">
+            <span className="text-[11px] sm:text-[12.5px] font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
+              {hasBall ? 'Enfiada' : starMode ? 'Correr' : 'Trocar'}
+            </span>
+            {showLoftedStyle && (
+              <span className="absolute -top-3 whitespace-nowrap text-[9px] font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-md bg-cyan-300 text-slate-950">
+                Por Cima
+              </span>
+            )}
+          </div>
         </button>
 
-        {/* Chute (top-right) — arrastar para baixo = Chute Colocado */}
+        {/* Chute (arrastar para baixo = Colocado, arrastar para cima = Cavadinha) */}
         <button
           type="button"
           onPointerDown={handleShootDown}
@@ -398,44 +512,56 @@ export function TouchControls({
           onPointerCancel={handleShootCancel}
           style={{
             touchAction: 'none',
-            transform: shootDragY > 0 ? `translate3d(0, ${shootDragY * 0.65}px, 0)` : undefined,
+            transform: shootDragY !== 0 ? `translate3d(0, ${shootDragY * 0.65}px, 0)` : undefined,
           }}
           className={`${baseDiscClass} right-0 top-0 h-[70px] w-[70px] sm:h-[82px] sm:w-[82px] ${
-            hasBall && isFinesse
-              ? 'border-cyan-400 bg-[radial-gradient(circle_at_50%_32%,rgba(56,189,248,0.92),rgba(14,116,144,0.9)_60%,rgba(8,51,68,0.92)_100%)] shadow-[0_0_15px_rgba(56,189,248,0.65)]'
-              : shootPressed
-              ? activeDiscClass
-              : idleDiscClass
+            showChipStyle
+              ? 'border-rose-300 bg-[radial-gradient(circle_at_50%_32%,rgba(251,113,133,0.92),rgba(190,18,60,0.9)_60%,rgba(76,5,25,0.92)_100%)] shadow-[0_0_15px_rgba(251,113,133,0.65)]'
+              : showFinesseStyle
+                ? 'border-cyan-400 bg-[radial-gradient(circle_at_50%_32%,rgba(56,189,248,0.92),rgba(14,116,144,0.9)_60%,rgba(8,51,68,0.92)_100%)] shadow-[0_0_15px_rgba(56,189,248,0.65)]'
+                : shootPressed
+                  ? activeDiscClass
+                  : idleDiscClass
           }`}
         >
           <ButtonPips />
           {(chargeKind === 'SHOT' || (chargeKind === null && shotCharge > 0.02)) && (
             <ChargeRing
               charge={shotCharge}
-              color={hasBall && isFinesse ? finesseRingColor : shotRingColor}
+              color={showChipStyle ? chipRingColor : showFinesseStyle ? finesseRingColor : shotRingColor}
             />
           )}
           <div className="flex flex-col items-center justify-center">
             <span className="text-[12px] sm:text-[13.5px] font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
               {hasBall ? 'Chute' : 'Carrinho'}
             </span>
-            {hasBall && isFinesse && (
+            {showChipStyle ? (
               <span
                 className={`absolute -top-3 text-[9px] font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-md ${
-                  shotCharge > 0.78
-                    ? 'bg-red-500 text-white'
-                    : shotCharge >= 0.3
-                      ? 'bg-cyan-400 text-slate-950'
-                      : 'bg-amber-400 text-slate-950'
+                  shotCharge > 0.76 ? 'bg-red-500 text-white' : 'bg-rose-400 text-slate-950'
                 }`}
               >
-                Colocado
+                Cavadinha
               </span>
+            ) : (
+              showFinesseStyle && (
+                <span
+                  className={`absolute -top-3 text-[9px] font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-md ${
+                    shotCharge > 0.78
+                      ? 'bg-red-500 text-white'
+                      : shotCharge >= 0.3
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'bg-amber-400 text-slate-950'
+                  }`}
+                >
+                  Colocado
+                </span>
+              )
             )}
           </div>
         </button>
 
-        {/* Passe (bottom-left) — arrastar para cima = Cruzamento / Lançamento alto */}
+        {/* Passe / Marcar (arrastar para cima = Cruzamento / Lançamento alto) */}
         <button
           type="button"
           onPointerDown={handlePassDown}
@@ -460,7 +586,7 @@ export function TouchControls({
           )}
           <div className="flex flex-col items-center justify-center">
             <span className="text-[12px] sm:text-[13.5px] font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-              {hasBall ? 'Passe' : starMode ? 'Pedir' : 'Marcar'}
+              {hasBall ? 'Passe' : starMode && canCallPass ? 'Pedir' : 'Marcar'}
             </span>
             {showCrossStyle && (
               <span

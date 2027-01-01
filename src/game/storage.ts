@@ -55,8 +55,11 @@ export const DEFAULT_STAR_PLAYER: StarPlayerSave = {
   shotBonus: 0,
   staminaBonus: 0,
   kitVariant: 'HOME',
+  ethnicity: 'PARDO',
+  skinColor: '#b8784c',
   hairStyle: 0,
   hairColor: '#121114',
+  beardStyle: 'NONE',
   jerseyStyle: 'SHORT',
   bootColor: '#f59e0b',
 };

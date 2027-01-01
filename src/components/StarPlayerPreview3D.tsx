@@ -4,6 +4,7 @@ import { RotateCcw } from 'lucide-react';
 import { createPlayerRig3D, type PlayerRig3D } from '../game/player3d';
 import {
   getStarBootOption,
+  type StarBeardStyle,
   type StarJerseyStyle,
   type TeamKit,
 } from '../game/types';
@@ -14,8 +15,10 @@ interface StarPlayerPreview3DProps {
   kit: TeamKit;
   name: string;
   number: number;
+  skinColor?: string;
   hairStyle: number;
   hairColor: string;
+  beardStyle?: StarBeardStyle;
   jerseyStyle: StarJerseyStyle;
   bootColor: string;
 }
@@ -33,8 +36,10 @@ export function StarPlayerPreview3D({
   kit,
   name,
   number,
+  skinColor,
   hairStyle,
   hairColor,
+  beardStyle,
   jerseyStyle,
   bootColor,
 }: StarPlayerPreview3DProps) {
@@ -252,8 +257,10 @@ export function StarPlayerPreview3D({
       0,
       undefined,
       {
+        skinColor,
         hairStyle,
         hairColor,
+        beardStyle,
         jerseyStyle,
         bootColor: boot.color,
         bootSoleColor: boot.soleColor,
@@ -262,7 +269,7 @@ export function StarPlayerPreview3D({
     rig.root.rotation.y = yawRef.current;
     scene.add(rig.root);
     rigRef.current = rig;
-  }, [kit, name, number, hairStyle, hairColor, jerseyStyle, bootColor]);
+  }, [kit, name, number, skinColor, hairStyle, hairColor, beardStyle, jerseyStyle, bootColor]);
 
   return (
     <div className="relative h-[220px] sm:h-[245px] w-full rounded-xl overflow-hidden bg-gradient-to-b from-[#251759]/85 via-[#180e3b]/90 to-[#11082b]/95 border border-white/10">

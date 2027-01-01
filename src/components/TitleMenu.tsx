@@ -40,7 +40,16 @@ interface TitleMenuProps {
   onToggleMute: () => void;
 }
 
-type FocusKey = 'QUICK' | 'CUP' | 'MASTER' | 'STAR' | 'WEATHER' | 'AUDIO' | 'RECORD' | 'GRAPHICS';
+type FocusKey =
+  | 'QUICK'
+  | 'CUP'
+  | 'TRAINING'
+  | 'MASTER'
+  | 'STAR'
+  | 'WEATHER'
+  | 'AUDIO'
+  | 'RECORD'
+  | 'GRAPHICS';
 
 function SoccerBallEmblem({ active }: { active: boolean }) {
   return (
@@ -157,6 +166,37 @@ function RecordEmblem({ active }: { active: boolean }) {
   );
 }
 
+function TrainingConeEmblem({ active }: { active: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      className={`w-9 h-9 sm:w-11 sm:h-11 transition-all ${
+        active ? 'text-white drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)]' : 'text-[#8e85bd]'
+      }`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {/* Weighted base */}
+      <path
+        d="M8 39h32l-2.5-4.5h-27L8 39z"
+        fill={active ? 'rgba(249,115,22,0.28)' : 'rgba(142,133,189,0.12)'}
+      />
+      {/* Traffic cone body */}
+      <path
+        d="M14 34.5L21 9.5a1.6 1.6 0 0 1 1.54-1.15h2.92A1.6 1.6 0 0 1 27 9.5l7 25"
+        fill={active ? 'rgba(249,115,22,0.24)' : 'none'}
+      />
+      {/* Reflective training stripes */}
+      <path d="M18.6 18h10.8" />
+      <path d="M16.4 26h15.2" />
+    </svg>
+  );
+}
+
 export function TitleMenu({
   record,
   starSave,
@@ -191,6 +231,12 @@ export function TitleMenu({
       title: 'Copa',
       subtitle: 'Encare o mata-mata eliminatório em 3 fases rumo ao grande troféu.',
       primaryAction: () => onOpenMode('CUP'),
+    },
+    TRAINING: {
+      title: 'Treinamento',
+      subtitle:
+        'Treine no CT: Livre, 11×11, Pênalti, Falta, Pênalti defendendo e Escanteio dois lados.',
+      primaryAction: () => onOpenMode('TRAINING'),
     },
     MASTER: {
       title: 'Master League',
@@ -368,8 +414,8 @@ export function TitleMenu({
 
           {/* Two-Row PES-style Icon Grid */}
           <div className="mt-3 sm:mt-6 space-y-2.5 sm:space-y-4">
-            {/* Row 1: Partida Rápida, Copa, Clima, Áudio */}
-            <div className="grid grid-cols-4 gap-2 sm:gap-4 max-w-[330px] sm:max-w-[380px]">
+            {/* Row 1: Partida Rápida, Copa, Treinamento, Clima, Áudio */}
+            <div className="grid grid-cols-5 gap-1.5 sm:gap-3 max-w-[390px] sm:max-w-[465px]">
               <button
                 type="button"
                 onMouseEnter={() => setFocused('QUICK')}
@@ -416,6 +462,27 @@ export function TitleMenu({
                   }`}
                 >
                   Copa
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onMouseEnter={() => setFocused('TRAINING')}
+                onFocus={() => setFocused('TRAINING')}
+                onClick={() => {
+                  setFocused('TRAINING');
+                  onOpenMode('TRAINING');
+                }}
+                className="group flex flex-col items-center gap-1 py-1.5 rounded-xl cursor-pointer transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-white"
+                aria-label="Abrir Treinamento"
+              >
+                <TrainingConeEmblem active={focused === 'TRAINING'} />
+                <span
+                  className={`text-[10px] sm:text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    focused === 'TRAINING' ? 'text-white' : 'text-[#9d94cb] group-hover:text-white'
+                  }`}
+                >
+                  Treino
                 </span>
               </button>
 
